@@ -2,6 +2,15 @@
 
 All `@bunyad/*` packages and `create-bunyad` share one version number and are released together. See [docs/STABILITY.md](docs/STABILITY.md) for what each stage promises and [docs/UPGRADING.md](docs/UPGRADING.md) for how to move between releases.
 
+## 0.2.0-beta.7
+
+Published under the `beta` npm tag. Two small fixes; existing code does not need changes.
+
+### Fixed
+
+- **An empty or truncated session file is treated as logged out, not a 500.** `write()` now saves to a temp file and renames it over the live one, instead of truncating the live file in place, so a concurrent read can no longer observe 0 bytes. `read()` also treats a file that is still empty or truncated as a missing session instead of throwing.
+- **The debugbar no longer shows scrollbars on Windows.** Its bar, tabs and body hide their scrollbar while staying scrollable.
+
 ## 0.2.0-beta.6
 
 Published under the `beta` npm tag. Query and middleware fixes, plus two small additions. Existing code does not need changes.
