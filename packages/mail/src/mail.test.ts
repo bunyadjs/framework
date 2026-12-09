@@ -758,3 +758,13 @@ test("SmtpMailer fails when the server closes the connection mid-session", async
     closing.stop(true);
   }
 });
+
+test("mail button keeps white text and its colour inline when clients drop <style>", async () => {
+  const { renderMailButton } = await import("../src/theme.ts");
+  const primary = renderMailButton({ url: "https://example.com", text: "Go" });
+  expect(primary).toMatch(/<a [^>]*style="[^"]*color:#ffffff !important;[^"]*background-color:#18181b;/);
+  expect(primary).toContain('<span style="color:#ffffff;">Go</span>');
+
+  const success = renderMailButton({ url: "https://example.com", text: "Go", color: "success" });
+  expect(success).toContain("background-color:#16a34a;");
+});

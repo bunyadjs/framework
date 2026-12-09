@@ -62,6 +62,12 @@ export function escapeMailHtml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
+const BUTTON_BACKGROUNDS: Record<string, string> = {
+  "button-primary": "#18181b",
+  "button-success": "#16a34a",
+  "button-error": "#dc2626",
+};
+
 function buttonColorClass(color: MailButtonColor | string | undefined): string {
   switch (color) {
     case "success":
@@ -86,6 +92,10 @@ export function renderMailButton(options: {
   const colorClass = buttonColorClass(options.color);
   const url = escapeMailHtml(options.url);
   const text = escapeMailHtml(options.text);
+  // Inline as well as in the theme CSS: many clients drop <style> or force their
+  // own link colour onto <a>, which turned the label blue on a dark button.
+  const bg = BUTTON_BACKGROUNDS[colorClass] ?? BUTTON_BACKGROUNDS["button-primary"];
+  const style = `-webkit-text-size-adjust:none;border-radius:4px;color:#ffffff !important;display:inline-block;overflow:hidden;text-decoration:none;background-color:${bg};border-top:8px solid ${bg};border-bottom:8px solid ${bg};border-left:18px solid ${bg};border-right:18px solid ${bg};`;
   return `<table class="action" align="center" width="100%" cellpadding="0" cellspacing="0" role="presentation">
 <tr>
 <td align="center">
@@ -95,7 +105,7 @@ export function renderMailButton(options: {
 <table border="0" cellpadding="0" cellspacing="0" role="presentation">
 <tr>
 <td>
-<a href="${url}" class="button ${colorClass}" target="_blank" rel="noopener">${text}</a>
+<a href="${url}" class="button ${colorClass}" target="_blank" rel="noopener" style="${style}"><span style="color:#ffffff;">${text}</span></a>
 </td>
 </tr>
 </table>
@@ -347,7 +357,7 @@ export function renderMarkdownMail(
   let actionUrl: string | undefined;
   let actionText: string | undefined;
   const btn = htmlBody.match(
-    /<a href="([^"]+)" class="button[^"]*"[^>]*>([^<]*)<\/a>/,
+    /<a href="([^"]+)" class="button[^"]*"[^>]*>(?:<span[^>]*>)?([^<]*)(?:<\/span>)?<\/a>/,
   );
   if (btn) {
     actionUrl = btn[1];
