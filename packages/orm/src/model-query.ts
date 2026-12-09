@@ -1794,8 +1794,8 @@ export class ModelQuery<
   }
 
   /**
-   * OR `LIKE %term%` across columns (a list `search`).
-   * Empty/whitespace term is a no-op.
+   * Case-insensitive `%term%` match on any of the columns (a list `search`):
+   * `ILIKE` on Postgres, `LIKE` elsewhere. Empty/whitespace term is a no-op.
    */
   search(columns: string[], term: string): this {
     const needle = String(term ?? "").trim();
@@ -1804,8 +1804,8 @@ export class ModelQuery<
     return this.where((q) => {
       for (let i = 0; i < columns.length; i++) {
         const col = columns[i]!;
-        if (i === 0) (q as ModelQuery<any>).where(col, "like", pattern);
-        else (q as ModelQuery<any>).orWhere(col, "like", pattern);
+        if (i === 0) (q as ModelQuery<any>).whereLike(col, pattern);
+        else (q as ModelQuery<any>).orWhereLike(col, pattern);
       }
     });
   }
