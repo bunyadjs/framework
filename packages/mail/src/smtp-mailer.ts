@@ -9,6 +9,8 @@ export type SmtpMailerOptions = {
   password?: string;
   /** Use implicit TLS (typically port 465). */
   tls?: boolean;
+  /** Milliseconds to wait for each server reply before failing. Default 30000. */
+  timeout?: number;
 };
 
 /**
@@ -17,7 +19,7 @@ export type SmtpMailerOptions = {
  */
 export class SmtpMailer implements Mailer {
   readonly #options: Required<
-    Pick<SmtpMailerOptions, "host" | "port" | "from" | "tls">
+    Pick<SmtpMailerOptions, "host" | "port" | "from" | "tls" | "timeout">
   > &
     Pick<SmtpMailerOptions, "username" | "password">;
 
@@ -29,6 +31,7 @@ export class SmtpMailer implements Mailer {
       username: options.username,
       password: options.password,
       tls: options.tls ?? false,
+      timeout: options.timeout ?? 30_000,
     };
   }
 
@@ -42,6 +45,7 @@ export class SmtpMailer implements Mailer {
       hostname: this.#options.host,
       port: this.#options.port,
       tls: this.#options.tls,
+      timeout: this.#options.timeout,
     });
 
     try {
@@ -59,11 +63,11 @@ export class SmtpMailer implements Mailer {
       }
 
       const envelopeFrom = message.from ?? this.#options.from;
-      await session.command(`MAIL FROM:<${envelopeFrom}>`);
+      await session.command(`MAIL FROM:<${envelopeAddress(envelopeFrom)}>`);
       await session.expect(250);
 
       for (const to of recipients) {
-        await session.command(`RCPT TO:<${to}>`);
+        await session.command(`RCPT TO:<${envelopeAddress(to)}>`);
         await session.expect(250);
       }
 
@@ -83,6 +87,15 @@ export class SmtpMailer implements Mailer {
       session.close();
     }
   }
+}
+
+/**
+ * The bare address for the SMTP envelope: `"Name" <a@b.c>` becomes `a@b.c`.
+ * Servers reject a display name inside `MAIL FROM` / `RCPT TO`.
+ */
+export function envelopeAddress(value: string): string {
+  const match = /<([^<>]+)>\s*$/.exec(value);
+  return (match ? match[1]! : value).trim();
 }
 
 function asList(value: string | string[] | undefined): string[] {
@@ -186,10 +199,24 @@ async function openSmtpSession(opts: {
   hostname: string;
   port: number;
   tls: boolean;
+  timeout: number;
 }): Promise<SmtpSession> {
   let buffer = "";
   const queue: string[] = [];
-  let pending: ((line: string) => void) | undefined;
+  let pending:
+    | { resolve: (line: string) => void; reject: (error: Error) => void }
+    | undefined;
+  // Set once the connection ends, so a waiting or later read fails instead of hanging.
+  let closedError: Error | undefined;
+
+  const fail = (error: Error) => {
+    closedError ??= error;
+    if (pending) {
+      const { reject } = pending;
+      pending = undefined;
+      reject(closedError);
+    }
+  };
 
   const pushLines = (chunk: string) => {
     buffer += chunk;
@@ -198,7 +225,7 @@ async function openSmtpSession(opts: {
       const line = buffer.slice(0, idx).replace(/\r$/, "");
       buffer = buffer.slice(idx + 1);
       if (pending) {
-        const resolve = pending;
+        const { resolve } = pending;
         pending = undefined;
         resolve(line);
       } else {
@@ -208,12 +235,33 @@ async function openSmtpSession(opts: {
   };
 
   const readLine = () =>
-    new Promise<string>((resolve) => {
+    new Promise<string>((resolve, reject) => {
       if (queue.length > 0) {
         resolve(queue.shift()!);
         return;
       }
-      pending = resolve;
+      if (closedError) {
+        reject(closedError);
+        return;
+      }
+      const timer = setTimeout(() => {
+        pending = undefined;
+        reject(
+          new Error(
+            `SMTP server ${opts.hostname}:${opts.port} did not reply within ${opts.timeout}ms`,
+          ),
+        );
+      }, opts.timeout);
+      pending = {
+        resolve: (line) => {
+          clearTimeout(timer);
+          resolve(line);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      };
     });
 
   const socket = await Bun.connect({
@@ -225,12 +273,13 @@ async function openSmtpSession(opts: {
         pushLines(typeof data === "string" ? data : new TextDecoder().decode(data));
       },
       open() {},
-      close() {},
+      close() {
+        fail(
+          new Error(`SMTP server ${opts.hostname}:${opts.port} closed the connection`),
+        );
+      },
       error(_socket, error) {
-        if (pending) {
-          pending = undefined;
-        }
-        throw error;
+        fail(error);
       },
     },
   });
