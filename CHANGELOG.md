@@ -2,6 +2,15 @@
 
 All `@bunyad/*` packages and `create-bunyad` share one version number and are released together. See [docs/STABILITY.md](docs/STABILITY.md) for what each stage promises and [docs/UPGRADING.md](docs/UPGRADING.md) for how to move between releases.
 
+## 0.2.0-beta.8
+
+Published under the `beta` npm tag. Two ORM fixes; existing code does not need changes.
+
+### Fixed
+
+- **`search()` ignores letter case on every database.** It matched with a plain `LIKE`, which is case-sensitive on Postgres, so searching `bank` did not find `Bank Account` there while SQLite did. It now uses `whereLike`/`orWhereLike`, which compile to `ILIKE` on Postgres and `LIKE` elsewhere.
+- **Columns inside nested `where` groups are qualified when a relation filter joins another table.** A `belongsTo` `whereHas` joins the related table, and the plain filters were prefixed with the table name but grouped ones were not. When both tables share a column name, Postgres rejected the query as ambiguous.
+
 ## 0.2.0-beta.7
 
 Published under the `beta` npm tag. Two small fixes; existing code does not need changes.
