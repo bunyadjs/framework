@@ -2566,6 +2566,20 @@ export class ModelQuery<
       w.first = qual(w.first);
       w.second = qual(w.second);
     }
+    // A nested group is built when the query runs, so qualify it then: its columns belong to the
+    // same table, and left bare they are ambiguous once that table is joined.
+    if (this.#nestedGroups.length > 0) {
+      this.#nestedGroups = this.#nestedGroups.map((group) => {
+        const build = group.callback;
+        return {
+          ...group,
+          callback: (query: ModelQuery<any>) => {
+            build(query);
+            query.qualifyColumns(table);
+          },
+        };
+      });
+    }
     return this;
   }
 
