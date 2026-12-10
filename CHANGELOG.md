@@ -2,6 +2,17 @@
 
 All `@bunyad/*` packages and `create-bunyad` share one version number and are released together. See [docs/STABILITY.md](docs/STABILITY.md) for what each stage promises and [docs/UPGRADING.md](docs/UPGRADING.md) for how to move between releases.
 
+## 0.2.0-beta.9
+
+Published under the `beta` npm tag. Mail and schedule fixes. Existing code does not need changes; `when()` and `skip()` callbacks may now take the run time as a parameter.
+
+### Fixed
+
+- **SMTP sends a bare address in the envelope.** A sender or recipient with a display name, such as `"Acme" <no-reply@acme.test>`, went into `MAIL FROM` / `RCPT TO` as written, and servers rejected it (`501 ... FROM:<address>`). The envelope now carries only the address; the `From:` header keeps the name.
+- **SMTP no longer waits forever.** When the server closed the connection or stopped replying, for example a plain connection to an implicit-TLS port, the send never settled and a queued mail job stayed active. Each reply now has a timeout (30 seconds, the new `timeout` option on `SmtpMailerOptions`), and a closed connection fails the send.
+- **Mail button text stays white.** The button's colours were only in the theme's `<style>` block, so clients that drop it or recolour links showed a blue label on the dark button. They are now also inline on the link.
+- **Schedule filters judge the run time.** `between()`, `unlessBetween()` and `lastDayOfMonth()` read the wall clock instead of the time passed to `run(now)`. `when()` and `skip()` callbacks now receive that time.
+
 ## 0.2.0-beta.8
 
 Published under the `beta` npm tag. Two ORM fixes; existing code does not need changes.
