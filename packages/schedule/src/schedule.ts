@@ -214,8 +214,8 @@ export class ScheduledEvent {
   #timezone: string | undefined;
   #defaultTimezone: string | undefined;
   #environments: string[] | undefined;
-  #filters: Array<() => boolean | Promise<boolean>> = [];
-  #rejects: Array<() => boolean | Promise<boolean>> = [];
+  #filters: Array<(now: Date) => boolean | Promise<boolean>> = [];
+  #rejects: Array<(now: Date) => boolean | Promise<boolean>> = [];
   #outputPath: string | undefined;
   #appendOutput = false;
   #evenInMaintenanceMode = false;
@@ -412,8 +412,7 @@ export class ScheduledEvent {
   lastDayOfMonth(time = "0:0"): this {
     const { hour, minute } = parseTime(time);
     this.cron(`${minute} ${hour} * * *`);
-    return this.when(() => {
-      const now = new Date();
+    return this.when((now) => {
       const tz = this.#timezone ?? this.#defaultTimezone;
       const day = tz
         ? Number(
@@ -527,29 +526,30 @@ export class ScheduledEvent {
   }
 
   /** Additional truthy filter before running. */
-  when(callback: () => boolean | Promise<boolean>): this {
+  /** Run only when callback is truthy. It receives the time the run is for. */
+  when(callback: (now: Date) => boolean | Promise<boolean>): this {
     this.#filters.push(callback);
     return this;
   }
 
   /** Skip when callback is truthy. */
-  skip(callback: () => boolean | Promise<boolean>): this {
+  skip(callback: (now: Date) => boolean | Promise<boolean>): this {
     this.#rejects.push(callback);
     return this;
   }
 
   between(start: string, end: string): this {
-    return this.when(() => {
+    return this.when((at) => {
       const tz = this.#timezone ?? this.#defaultTimezone;
-      const now = clockMinutes(new Date(), tz);
+      const now = clockMinutes(at, tz);
       return inTimeRange(now, parseClock(start), parseClock(end));
     });
   }
 
   unlessBetween(start: string, end: string): this {
-    return this.skip(() => {
+    return this.skip((at) => {
       const tz = this.#timezone ?? this.#defaultTimezone;
-      const now = clockMinutes(new Date(), tz);
+      const now = clockMinutes(at, tz);
       return inTimeRange(now, parseClock(start), parseClock(end));
     });
   }
@@ -795,12 +795,12 @@ export class ScheduledEvent {
     return resolve(this.#mutexDir, mutexFilename(this.mutexName()));
   }
 
-  async #passesFilters(): Promise<boolean> {
+  async #passesFilters(now: Date): Promise<boolean> {
     for (const filter of this.#filters) {
-      if (!(await filter())) return false;
+      if (!(await filter(now))) return false;
     }
     for (const reject of this.#rejects) {
-      if (await reject()) return false;
+      if (await reject(now)) return false;
     }
     return true;
   }
@@ -860,7 +860,7 @@ export class ScheduledEvent {
   }
 
   async run(now = new Date()): Promise<void> {
-    if (!(await this.#passesFilters())) return;
+    if (!(await this.#passesFilters(now))) return;
     if (this.#withoutOverlapping && this.#running) return;
 
     let release: (() => Promise<void>) | undefined;
@@ -1210,11 +1210,11 @@ export class ScheduleEventGroup {
     return this.#each((e) => e.onOneServer());
   }
 
-  when(callback: () => boolean | Promise<boolean>): this {
+  when(callback: (now: Date) => boolean | Promise<boolean>): this {
     return this.#each((e) => e.when(callback));
   }
 
-  skip(callback: () => boolean | Promise<boolean>): this {
+  skip(callback: (now: Date) => boolean | Promise<boolean>): this {
     return this.#each((e) => e.skip(callback));
   }
 }

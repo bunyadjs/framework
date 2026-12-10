@@ -520,3 +520,23 @@ test("a wrapper sees the failure of a task, which still propagates", async () =>
   stop();
   expect(seen).toEqual(["boom: kaput"]);
 });
+
+test("between and unlessBetween judge the run time, not the wall clock", async () => {
+  setScheduleMutexStore(undefined);
+  const s = new Schedule();
+  const ran: string[] = [];
+  s.call(() => {
+    ran.push("inside");
+  })
+    .everyMinute()
+    .between("09:00", "10:00");
+  s.call(() => {
+    ran.push("outside");
+  })
+    .everyMinute()
+    .unlessBetween("09:00", "10:00");
+
+  await s.run(new Date(2026, 0, 1, 9, 30, 0));
+  await s.run(new Date(2026, 0, 1, 11, 30, 0));
+  expect(ran).toEqual(["inside", "outside"]);
+});

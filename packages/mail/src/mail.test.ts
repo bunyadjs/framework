@@ -8,6 +8,7 @@ import {
   setMailQueue,
   registerMailable,
   SEND_QUEUED_MAILABLE,
+  SmtpMailer,
 } from "../src/index.ts";
 
 class WelcomeMail extends Mailable {
@@ -653,4 +654,117 @@ test("renderMarkdownMail does not double-wrap already themed HTML", async () => 
   expect(html.split('class="wrapper"').length - 1).toBe(1);
   expect(html.split('class="inner-body"').length - 1).toBe(1);
   expect(html.split('<h1>Hello!</h1>').length - 1).toBe(1);
+});
+
+/** A local SMTP server that answers each command with `reply(line)`, or stays silent on `null`. */
+function fakeSmtpServer(reply: (line: string) => string | null) {
+  const lines: string[] = [];
+  let inData = false;
+  const server = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      open(socket) {
+        const greeting = reply("");
+        if (greeting) socket.write(`${greeting}\r\n`);
+      },
+      data(socket, data) {
+        for (const line of new TextDecoder().decode(data).split("\r\n")) {
+          if (line === "") continue;
+          if (inData) {
+            if (line === ".") {
+              inData = false;
+              socket.write("250 queued\r\n");
+            }
+            continue;
+          }
+          lines.push(line);
+          if (line === "DATA") inData = true;
+          const answer = reply(line);
+          if (answer) socket.write(`${answer}\r\n`);
+          if (line === "QUIT") socket.end();
+        }
+      },
+    },
+  });
+  return { port: server.port, lines, stop: () => server.stop(true) };
+}
+
+const smtpReplies = (line: string): string | null => {
+  if (line === "") return "220 ready";
+  if (line.startsWith("EHLO")) return "250 hello";
+  if (line === "DATA") return "354 go ahead";
+  if (line === "QUIT") return "221 bye";
+  return "250 ok";
+};
+
+test("SmtpMailer sends bare addresses in the envelope when the sender has a name", async () => {
+  const server = fakeSmtpServer(smtpReplies);
+  try {
+    const mailer = new SmtpMailer({
+      host: "127.0.0.1",
+      port: server.port,
+      from: '"Acme Mail" <no-reply@acme.test>',
+    });
+    await mailer.send({ to: "Jane <jane@acme.test>", subject: "Hi", text: "Hello" });
+    expect(server.lines).toContain("MAIL FROM:<no-reply@acme.test>");
+    expect(server.lines).toContain("RCPT TO:<jane@acme.test>");
+  } finally {
+    server.stop();
+  }
+});
+
+test("SmtpMailer fails instead of hanging when the server never replies", async () => {
+  const server = fakeSmtpServer(() => null);
+  try {
+    const mailer = new SmtpMailer({
+      host: "127.0.0.1",
+      port: server.port,
+      from: "no-reply@acme.test",
+      timeout: 200,
+    });
+    await expect(mailer.send({ to: "jane@acme.test", subject: "Hi", text: "Hello" })).rejects.toThrow(
+      "did not reply within 200ms",
+    );
+  } finally {
+    server.stop();
+  }
+});
+
+test("SmtpMailer fails when the server closes the connection mid-session", async () => {
+  const closing = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      open(socket) {
+        socket.write("220 ready\r\n");
+      },
+      data(socket) {
+        socket.end();
+      },
+    },
+  });
+  try {
+    const mailer = new SmtpMailer({
+      host: "127.0.0.1",
+      port: closing.port,
+      from: "no-reply@acme.test",
+      timeout: 5_000,
+    });
+    await expect(mailer.send({ to: "jane@acme.test", subject: "Hi", text: "Hello" })).rejects.toThrow(
+      "closed the connection",
+    );
+  } finally {
+    closing.stop(true);
+  }
+});
+
+test("mail button keeps white text and its colour inline when clients drop <style>", async () => {
+  const { renderMailButton } = await import("../src/theme.ts");
+  const primary = renderMailButton({ url: "https://example.com", text: "Go" });
+  expect(primary).toMatch(/<a [^>]*style="[^"]*color:#ffffff !important;[^"]*background-color:#18181b;/);
+  expect(primary).toContain('<span style="color:#ffffff;">Go</span>');
+
+  const success = renderMailButton({ url: "https://example.com", text: "Go", color: "success" });
+  expect(success).toContain("background-color:#16a34a;");
 });
