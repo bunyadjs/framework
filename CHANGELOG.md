@@ -2,6 +2,14 @@
 
 All `@bunyad/*` packages and `create-bunyad` share one version number and are released together. See [docs/STABILITY.md](docs/STABILITY.md) for what each stage promises and [docs/UPGRADING.md](docs/UPGRADING.md) for how to move between releases.
 
+## 0.2.0-beta.10
+
+Published under the `beta` npm tag. One image fix. Existing code does not need changes.
+
+### Fixed
+
+- **sharp loads on first use.** `@bunyad/http` and `@bunyad/validation` import `@bunyad/image`, which imported `sharp` at load time, so every app needed `sharp` installed just to start. An app compiled into a single binary without `sharp` crashed at startup with `Cannot find package 'sharp'`. `sharp` now loads the first time an image is processed, probed or measured, and a missing `sharp` fails that call with a message that names it.
+
 ## 0.2.0-beta.9
 
 Published under the `beta` npm tag. Mail and schedule fixes. Existing code does not need changes; `when()` and `skip()` callbacks may now take the run time as a parameter.
