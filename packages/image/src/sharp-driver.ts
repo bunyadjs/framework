@@ -1,4 +1,4 @@
-import sharp from "sharp";
+import type SharpModule from "sharp";
 import {
   extensionFor,
   mimeFor,
@@ -11,9 +11,34 @@ import type {
   Transform,
 } from "./types.ts";
 
+type Sharp = typeof SharpModule;
+
+let sharpLoader: Promise<Sharp> | undefined;
+
+/**
+ * Load sharp on first use, not when this module is imported: requests and validation import the
+ * image package, and an app compiled without sharp (it ships native libraries) must still start.
+ * Processing an image without sharp installed fails here, with a message that says why.
+ */
+async function loadSharp(): Promise<Sharp> {
+  sharpLoader ??= import("sharp").then(
+    (module) => ((module as { default?: Sharp }).default ?? module) as Sharp,
+    (error: unknown) => {
+      sharpLoader = undefined;
+      throw new Error(
+        `Image processing needs the "sharp" package, which could not be loaded: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    },
+  );
+  return sharpLoader;
+}
+
 async function dominantFrom(
   input: Uint8Array,
 ): Promise<{ r: number; g: number; b: number }> {
+  const sharp = await loadSharp();
   const { dominant } = await sharp(input, { failOn: "none" }).stats();
   return { r: dominant.r, g: dominant.g, b: dominant.b };
 }
@@ -46,6 +71,7 @@ export async function processWithSharp(
   transforms: Transform[],
   encode: EncodeOptions = {},
 ): Promise<ProcessedImage> {
+  const sharp = await loadSharp();
   // `orient()` applies EXIF orientation. Without it, keep pixels as stored.
   let pipeline = sharp(input, { failOn: "none" });
 
@@ -195,6 +221,7 @@ export async function processWithSharp(
 export async function probeWithSharp(
   input: Uint8Array,
 ): Promise<{ width: number; height: number; format?: string }> {
+  const sharp = await loadSharp();
   const meta = await sharp(input, { failOn: "none" }).metadata();
   return {
     width: meta.width ?? 0,
