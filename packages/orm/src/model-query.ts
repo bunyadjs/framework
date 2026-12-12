@@ -3257,8 +3257,10 @@ export class ModelQuery<
       // whereHas / orWhereHas: `fk IN (SELECT ownerKey …)` (measured faster than
       // a correlated EXISTS on SQLite, equal on Postgres).
       // Select owner key for the IN subquery (clone-safe: mutate a dedicated select).
+      // Qualified: a whereHas inside the callback joins another table, and a bare
+      // owner key that both tables have is ambiguous.
       const sub = relatedQuery.clone();
-      sub.select(meta.ownerKey);
+      sub.select(`${relatedTable}.${meta.ownerKey}`);
       const subSql = sub.toSql();
       const bindings = sub.getBindings();
       const sql = `${parentTable}.${meta.foreignKey} in (${subSql})`;
