@@ -2,6 +2,14 @@
 
 All `@bunyad/*` packages and `create-bunyad` share one version number and are released together. See [docs/STABILITY.md](docs/STABILITY.md) for what each stage promises and [docs/UPGRADING.md](docs/UPGRADING.md) for how to move between releases.
 
+## 0.2.0-beta.11
+
+Published under the `beta` npm tag. One ORM fix. Existing code does not need changes.
+
+### Fixed
+
+- **`orWhereHas` with a nested `whereHas` no longer fails as ambiguous.** An `orWhereHas` on a belongsTo relation, or a `whereHas` inside a `where((q) => …)` group, compiles to `fk in (SELECT id FROM related …)`. When its callback had its own belongsTo `whereHas`, that subquery joined a third table and the bare `id` it selected was ambiguous, so Postgres and SQLite rejected the query with `column reference "id" is ambiguous`. The subquery now selects the related table's key by its full name (`related.id`).
+
 ## 0.2.0-beta.10
 
 Published under the `beta` npm tag. One image fix. Existing code does not need changes.
