@@ -342,9 +342,10 @@ bunyad queue:work
 bunyad queue:work --queue=podcasts
 bunyad queue:work --once
 bunyad queue:work --sleep=3
+bunyad queue:work --tries=3 --timeout=120
 ```
 
-`--once` exits when the queue is empty. `--sleep` is the idle poll interval in seconds (default `1`). The worker stops on SIGINT/SIGTERM.
+`--once` exits when the queue is empty. `--sleep` is the idle poll interval in seconds (default `1`). `--tries` and `--timeout` set the defaults for jobs that do not set their own. The worker stops on SIGINT/SIGTERM.
 
 | Command | Role |
 | --- | --- |

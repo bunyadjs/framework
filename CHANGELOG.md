@@ -8,6 +8,7 @@ Starter-kit and CLI fixes. Existing code does not need changes.
 
 ### Fixed
 
+- **`queue:work --queue=name` and the other `--option=value` forms are read.** Only `--queue name` worked, so the documented form silently worked the default queue.
 - **New apps get a full `.gitignore`.** npm leaves files named `.gitignore` out of packages, so apps scaffolded from the published CLI had none, and the kits' own file listed only `.bunyad/entry.tsx`. Every kit now ignores `.env`, `node_modules/`, local SQLite databases, `storage/` runtime files and build output, and the CLI ships the file as `_gitignore` and renames it when it creates an app.
 
 ## 0.2.0-beta.11

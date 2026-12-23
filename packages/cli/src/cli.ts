@@ -146,6 +146,20 @@ async function loadConsoleSchedule() {
   }
 }
 
+
+/** `--name=value` or `--name value`; `undefined` when the option is absent. */
+export function optionValue(args: string[], name: string): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg.startsWith(`${name}=`)) return arg.slice(name.length + 1);
+    if (arg === name) {
+      const next = args[i + 1];
+      return next !== undefined && !next.startsWith("--") ? next : "";
+    }
+  }
+  return undefined;
+}
+
 const commands: Record<string, (args: string[]) => Promise<void>> = {
   async list() {
     console.log("Usage: bunyad <command> [options]   (bunyad <command> --help for one command)");
@@ -641,18 +655,13 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
 
   async "queue:work"(args) {
     const once = args.includes("--once");
-    const sleepIdx = args.indexOf("--sleep");
-    const sleep =
-      sleepIdx !== -1 ? Number(args[sleepIdx + 1] ?? 1) * 1000 : 1000;
-    const queueIdx = args.indexOf("--queue");
-    const queueName =
-      queueIdx !== -1 ? (args[queueIdx + 1] ?? "default") : "default";
-    const triesIdx = args.indexOf("--tries");
-    const tries =
-      triesIdx !== -1 ? Number(args[triesIdx + 1] ?? 1) : undefined;
-    const timeoutIdx = args.indexOf("--timeout");
-    const timeout =
-      timeoutIdx !== -1 ? Number(args[timeoutIdx + 1] ?? 60) : undefined;
+    const sleepArg = optionValue(args, "--sleep");
+    const sleep = sleepArg !== undefined ? Number(sleepArg || 1) * 1000 : 1000;
+    const queueName = optionValue(args, "--queue") || "default";
+    const triesArg = optionValue(args, "--tries");
+    const tries = triesArg !== undefined ? Number(triesArg || 1) : undefined;
+    const timeoutArg = optionValue(args, "--timeout");
+    const timeout = timeoutArg !== undefined ? Number(timeoutArg || 60) : undefined;
 
     await bootApp();
     const queue = getQueue();
