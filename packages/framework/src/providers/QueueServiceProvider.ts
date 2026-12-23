@@ -25,6 +25,13 @@ export type QueueConnectionConfig = {
   driver?: string;
   url?: string;
   connection?: string;
+  /** Jobs table for the database driver (default `jobs`). */
+  table?: string;
+  /**
+   * Seconds a taken job stays reserved before another worker may take it
+   * again (default 90). Set it longer than your slowest job.
+   */
+  retryAfter?: number;
 };
 
 export type QueueConfig = {
@@ -61,6 +68,8 @@ function createQueue(
     return new QueueManager({
       driver: new DatabaseQueueDriver({
         connection,
+        table: connectionConfig.table,
+        retryAfter: connectionConfig.retryAfter,
         encrypt: process.env.QUEUE_ENCRYPT === "true",
       }),
       failed,
@@ -72,6 +81,7 @@ function createQueue(
     return new QueueManager({
       driver: new RedisQueueDriver({
         url: connectionConfig.url ?? redisUrl ?? process.env.REDIS_URL,
+        retryAfter: connectionConfig.retryAfter,
       }),
       failed,
       tries,

@@ -105,6 +105,94 @@ test("a job no process registered goes to failed_jobs with a hint, ready for a r
   await db.close();
 });
 
+test("a job whose worker stopped mid-run runs again once retryAfter passes", async () => {
+  const db = await database();
+  const driver = new DatabaseQueueDriver({ connection: db, retryAfter: 90 });
+  const web = new QueueManager({ driver });
+  await web.dispatch(Object.assign(new GenerateReport(3), { tries: 2 }));
+
+  // The first worker takes the job and dies without finishing it.
+  const start = new Date();
+  setSystemTime(start);
+  expect((await driver.pop("default"))?.name).toBe("GenerateReport");
+  expect(await count(db, "jobs")).toBe(1);
+  expect(await driver.pop("default")).toBeUndefined();
+
+  setSystemTime(new Date(start.getTime() + 91_000));
+  const worker = new QueueManager({ driver }).registerJob(GenerateReport);
+  expect(await worker.work()).toBe(1);
+  expect(ran).toEqual(["report-3"]);
+  expect(await count(db, "jobs")).toBe(0);
+  await db.close();
+});
+
+test("a job that keeps killing its worker fails once its tries are used up", async () => {
+  const db = await database();
+  const driver = new DatabaseQueueDriver({ connection: db, retryAfter: 0 });
+  const worker = new QueueManager({
+    driver,
+    failed: new DatabaseFailedJobRepository({ connection: db }),
+  }).registerJob(GenerateReport);
+  await worker.dispatch(new GenerateReport(4)); // tries = 1
+
+  await driver.pop("default"); // the run that took the worker down
+  await worker.work();
+  expect(ran).toEqual([]);
+  const [failed] = await worker.failed!.all();
+  expect(failed!.exception).toContain("attempted too many times");
+  expect(await count(db, "jobs")).toBe(0);
+  await db.close();
+});
+
+test("two workers popping at the same moment never get the same job", async () => {
+  const db = await database();
+  // Hold every SELECT until both workers have read, so both see the same row first.
+  let reads = 0;
+  let release!: () => void;
+  const bothRead = new Promise<void>((resolve) => (release = resolve));
+  const racing: QueueConnection = {
+    run: (sql, params) => db.run(sql, params),
+    async get(sql, params) {
+      const row = await db.get(sql, params);
+      if (sql.trimStart().startsWith("SELECT id")) {
+        if (++reads === 2) release();
+        await bothRead;
+      }
+      return row as never;
+    },
+  };
+  const one = new DatabaseQueueDriver({ connection: racing });
+  const two = new DatabaseQueueDriver({ connection: racing });
+  const payload = (id: string): JobPayload => ({ id, name: "X", data: {}, attempts: 0 });
+  await one.push("default", payload("a"));
+
+  const popped = (await Promise.all([one.pop("default"), two.pop("default")])).filter(Boolean);
+  expect(popped.map((job) => job!.id)).toEqual(["a"]);
+  await db.close();
+});
+
+test("a failed job is pushed again until its tries are used, then recorded once", async () => {
+  const db = await database();
+  let runs = 0;
+  class Flaky extends Job {
+    override tries = 3;
+    handle(): void {
+      runs += 1;
+      throw new Error("boom");
+    }
+  }
+  const worker = new QueueManager({
+    driver: new DatabaseQueueDriver({ connection: db }),
+    failed: new DatabaseFailedJobRepository({ connection: db }),
+  });
+  await worker.dispatch(new Flaky());
+  await worker.work("default", 10);
+  expect(runs).toBe(3);
+  expect((await worker.failed!.all()).length).toBe(1);
+  expect(await count(db, "jobs")).toBe(0);
+  await db.close();
+});
+
 test("a job's static jobName is the name it is stored and found under", async () => {
   const db = await database();
   const web = new QueueManager({ driver: new DatabaseQueueDriver({ connection: db }) });

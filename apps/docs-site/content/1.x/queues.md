@@ -46,6 +46,15 @@ export default {
 | `database` | Stores JSON payloads in a `jobs` table. Requires the jobs migration. |
 | `redis` | Uses Redis lists. Needs `REDIS_URL` (or the connection `url`). |
 
+With `database` and `redis`, a worker reserves the job it takes and removes it only when the job has run, failed for good, or been queued again for a retry. If the worker stops mid-job (a deploy, a crash, a kill), the job stays reserved and runs again once `retryAfter` seconds have passed (default `90`). Each of those interrupted runs counts as an attempt, so a job that keeps killing its worker ends in failed jobs once its `tries` are used. Set `retryAfter` longer than your slowest job, or the job runs a second time while the first run is still going:
+
+```ts
+connections: {
+  database: { driver: "database", retryAfter: 600 },
+  redis: { driver: "redis", connection: "default", retryAfter: 600 },
+},
+```
+
 Failed jobs use a memory repository by default. When the active driver is `database`, or `failed.driver` / `QUEUE_FAILED_DRIVER` is `database`, failures go to a `failed_jobs` table.
 
 ### Database tables

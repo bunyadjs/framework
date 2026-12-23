@@ -389,6 +389,9 @@ export class QueueManager {
       } catch (err) {
         await fireQueueHook("exceptionOccurred", payload, err);
         throw err;
+      } finally {
+        // Ran, retried (pushed again) or failed: the driver can forget this copy.
+        await this.driver.ack?.(queue, payload);
       }
       ran += 1;
     }
@@ -496,6 +499,9 @@ export class QueueManager {
     }
 
     const maxTries = internal.maxTries ?? this.#tries;
+    // Runs counted before this one whose worker stopped mid-job (the database
+    // and redis drivers count those) can already use up every try.
+    const interrupted = maxTries > 0 && payload.attempts >= maxTries;
     payload.attempts += 1;
 
     let data = (await restoreJobFields(
@@ -575,6 +581,15 @@ export class QueueManager {
 
       throw error;
     };
+
+    if (interrupted) {
+      await failPermanently(
+        new Error(
+          `Job [${payload.name}] has been attempted too many times: a worker stopped while running it.`,
+        ),
+      );
+      return;
+    }
 
     try {
       await runWithTimeout(() => handler(data), timeoutSeconds);
