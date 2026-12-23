@@ -4,10 +4,29 @@
  */
 export interface ShouldQueue {}
 
+/** A job class as the queue sees it: anything built with `new` that extends `Job`. */
+export type JobClass = (abstract new (...args: never[]) => Job) & { jobName?: string };
+
+/**
+ * The name a job is stored and looked up under: the class's static `jobName`,
+ * or the class name. Set `jobName` when a bundler renames classes, or when two
+ * job classes share a name.
+ */
+export function jobNameOf(job: Job | JobClass): string {
+  const Class = (typeof job === "function" ? job : job.constructor) as JobClass;
+  return Object.hasOwn(Class, "jobName") && Class.jobName ? Class.jobName : Class.name;
+}
+
 /**
  * Base class for queue jobs.
  */
 export abstract class Job implements ShouldQueue {
+  /**
+   * The name the queue stores this job under (defaults to the class name).
+   * Workers find the class again by this name, so keep it stable.
+   */
+  static jobName?: string;
+
   /** Queue name. */
   queue = "default";
 
@@ -61,9 +80,9 @@ export abstract class Job implements ShouldQueue {
   #failed = false;
   #releaseDelay = 0;
 
-  /** Unique job type name (defaults to constructor name). */
+  /** Unique job type name: the class's static `jobName`, or the class name. */
   get name(): string {
-    return this.constructor.name;
+    return jobNameOf(this);
   }
 
   getName(): string {

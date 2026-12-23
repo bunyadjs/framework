@@ -4,7 +4,7 @@ import type {
   QueueDriver,
 } from "@bunyad/contracts";
 import type { FailedJobRepository } from "./failed.ts";
-import type { Job } from "./job.ts";
+import { jobNameOf, type Job } from "./job.ts";
 import { MemoryQueueDriver } from "./memory-driver.ts";
 import { PendingDispatch } from "./pending-dispatch.ts";
 import {
@@ -199,7 +199,7 @@ export class QueueManager {
   }
 
   #ensureJobHandler(job: Job): void {
-    const name = job.constructor.name;
+    const name = jobNameOf(job);
     if (this.#handlers.has(name)) return;
     const proto = Object.getPrototypeOf(job) as object;
     this.register(name, async (data) => {
@@ -220,7 +220,7 @@ export class QueueManager {
       const { data, serializesModels } = jobPayloadData(job, driverSerializes);
       const worker = jobWorkerOptions(job);
       return {
-        name: job.constructor.name,
+        name: jobNameOf(job),
         data,
         queue: job.queue,
         maxTries: job.tries,
@@ -329,7 +329,7 @@ export class QueueManager {
           : undefined;
 
     const worker = jobWorkerOptions(job);
-    return this.push(job.constructor.name, data, job.queue, {
+    return this.push(jobNameOf(job), data, job.queue, {
       maxTries: job.tries,
       delay,
       chain: options.chain ? this.#serializeChain(options.chain) : undefined,

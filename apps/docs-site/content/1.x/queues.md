@@ -126,6 +126,19 @@ export default class ProcessPodcast extends Job {
 
 `Job` also exposes `timeout`, `backoff`, `retryUntil`, and `maxExceptions` for your own use. The worker today retries by `tries` only.
 
+### Job names
+
+A job is stored under its class name, and the worker finds the class again by that name. Set a static `jobName` when a bundler may rename classes, or when two job classes share a name:
+
+```ts
+export default class ProcessPodcast extends Job {
+  static jobName = "podcasts.process";
+  // …
+}
+```
+
+Keep the name stable: jobs already in the queue keep the old one.
+
 Inside `handle` you can call `this.delete()`, `this.release(seconds)`, or `this.fail()`. Override `failed(error)` for permanent failures. Override `middleware()` to return job middleware (see below).
 
 ## Dispatching jobs

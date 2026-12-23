@@ -1,4 +1,4 @@
-import type { Job } from "./job.ts";
+import { jobNameOf, type Job } from "./job.ts";
 import { cache } from "@bunyad/cache";
 import { getRateLimiter, Limit } from "@bunyad/http";
 
@@ -98,7 +98,7 @@ export class WithoutOverlapping {
   }
 
   #lockKey(job: Job): string {
-    const suffix = this.#key.length > 0 ? this.#key : job.constructor.name;
+    const suffix = this.#key.length > 0 ? this.#key : jobNameOf(job);
     return `${this.#prefix}${suffix}`;
   }
 
@@ -175,7 +175,7 @@ export class RateLimited {
     }
 
     for (const limit of limits) {
-      const key = `job:${this.#limiterName ?? "inline"}:${limit.key || job.constructor.name}`;
+      const key = `job:${this.#limiterName ?? "inline"}:${limit.key || jobNameOf(job)}`;
       if (await limiter.tooManyAttempts(key, limit.maxAttempts)) {
         if (this.#shouldRelease) {
           job.release((await limiter.availableIn(key, limit.maxAttempts)) || 1);

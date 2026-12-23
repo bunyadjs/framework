@@ -30,6 +30,7 @@
   "getBatchRepository",
   "getQueue",
   "jobImplementsUnique",
+  "jobNameOf",
   "jobSerializesModels",
   "queueRoutes",
   "registerSerializableModel",
