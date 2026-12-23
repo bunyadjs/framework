@@ -4,7 +4,7 @@ import type {
   QueueDriver,
 } from "@bunyad/contracts";
 import type { FailedJobRepository } from "./failed.ts";
-import { jobNameOf, type Job } from "./job.ts";
+import { jobNameOf, type Job, type JobClass } from "./job.ts";
 import { MemoryQueueDriver } from "./memory-driver.ts";
 import { PendingDispatch } from "./pending-dispatch.ts";
 import {
@@ -119,6 +119,20 @@ async function runWithTimeout(
   }
 }
 
+/**
+ * Build a job instance from the plain fields a serializing driver stored, so
+ * `handle()` runs with its class's methods, getters and defaults.
+ */
+function hydrateJob(Class: JobClass, data: unknown): Job {
+  let job: Job;
+  try {
+    job = new (Class as unknown as new () => Job)();
+  } catch {
+    job = Object.create(Class.prototype) as Job;
+  }
+  return Object.assign(job, data);
+}
+
 function jobPayloadData(job: Job, driverSerializes: boolean): {
   data: unknown;
   serializesModels: boolean;
@@ -142,6 +156,7 @@ function nowSeconds(): number {
  */
 export class QueueManager {
   readonly #handlers = new Map<string, JobHandler>();
+  readonly #jobClasses = new Map<string, JobClass>();
   readonly #defaultQueue: string;
   #tries: number;
   #defaultTimeout: number | undefined;
@@ -198,18 +213,27 @@ export class QueueManager {
     return this;
   }
 
-  #ensureJobHandler(job: Job): void {
-    const name = jobNameOf(job);
-    if (this.#handlers.has(name)) return;
-    const proto = Object.getPrototypeOf(job) as object;
-    this.register(name, async (data) => {
-      if (isJobInstance(data)) {
-        await runJob(data);
-        return;
-      }
-      const handle = (proto as Job).handle;
-      await handle.call(data as Job);
+  /**
+   * Register a job class so this process can run it when another process
+   * dispatched it (a `queue:work` worker taking jobs the web server queued).
+   * Classes in `app/Jobs` are registered at boot; call this for jobs elsewhere.
+   */
+  registerJob(Class: JobClass): this {
+    const name = jobNameOf(Class);
+    this.#jobClasses.set(name, Class);
+    return this.register(name, async (data) => {
+      await runJob(isJobInstance(data) ? data : hydrateJob(Class, data));
     });
+  }
+
+  /** Whether a handler or job class is registered under `name`. */
+  hasJob(name: string): boolean {
+    return this.#handlers.has(name);
+  }
+
+  #ensureJobHandler(job: Job): void {
+    if (this.#handlers.has(jobNameOf(job))) return;
+    this.registerJob(job.constructor as JobClass);
   }
 
   #serializeChain(jobs: Job[]): ChainedJobPayload[] {
@@ -453,16 +477,35 @@ export class QueueManager {
 
     const handler = this.#handlers.get(payload.name);
     if (!handler) {
-      throw new Error(`No handler registered for job [${payload.name}].`);
+      const error = new Error(
+        `No handler for job [${payload.name}]. Is its class in app/Jobs, exported, ` +
+          `and named [${payload.name}]? Jobs kept elsewhere need Queue.registerJob(JobClass) at boot.`,
+      );
+      // Keep it for `queue:retry` once the class is deployed.
+      if (this.#failed) {
+        await this.#failed.store({
+          id: payload.id,
+          queue,
+          payload: { id: payload.id, name: payload.name, data: payload.data, attempts: payload.attempts, chain: internal.chain, batchId: internal.batchId },
+          exception: error.stack ?? error.message,
+          failedAt: nowSeconds(),
+        });
+        return;
+      }
+      throw error;
     }
 
     const maxTries = internal.maxTries ?? this.#tries;
     payload.attempts += 1;
 
-    const data = (await restoreJobFields(
+    let data = (await restoreJobFields(
       payload.data,
       payload.serializesModels === true,
     )) as unknown;
+    const JobClassForName = this.#jobClasses.get(payload.name);
+    if (JobClassForName && !isJobInstance(data)) {
+      data = hydrateJob(JobClassForName, data);
+    }
 
     if (isJobInstance(data) && jobImplementsUnique(data) && jobUniqueUntilProcessing(data)) {
       await releaseUniqueJobLock(data);

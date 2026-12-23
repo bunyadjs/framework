@@ -8,6 +8,7 @@ Queue and starter-kit fixes. Existing code does not need changes.
 
 ### Fixed
 
+- **`queue:work` runs jobs the web server dispatched.** A worker only knew the job classes it had dispatched itself, so with the `database` or `redis` driver every job sent from a request failed with `No handler registered for job [X]`. Workers now register every `Job` class exported from `app/Jobs` at boot, rebuild each job as an instance of its class before `handle()` runs, and `Queue.registerJob(JobClass)` covers job classes kept elsewhere. A job with no known class goes to failed jobs with a hint, ready for `queue:retry`.
 - **Job names survive bundlers.** The stored name came from `constructor.name`, which minifiers rename. A static `jobName` on a job class now sets the name it is stored and found under; `getName()` returns it.
 - **`queue:work --queue=name` and the other `--option=value` forms are read.** Only `--queue name` worked, so the documented form silently worked the default queue.
 - **New apps get a full `.gitignore`.** npm leaves files named `.gitignore` out of packages, so apps scaffolded from the published CLI had none, and the kits' own file listed only `.bunyad/entry.tsx`. Every kit now ignores `.env`, `node_modules/`, local SQLite databases, `storage/` runtime files and build output, and the CLI ships the file as `_gitignore` and renames it when it creates an app.

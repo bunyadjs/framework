@@ -19,6 +19,7 @@ import {
   setScheduleJobRunner,
 } from "@bunyad/schedule";
 import { resolveRedisUrl } from "./database-config.ts";
+import { discoverJobs } from "../discovery.ts";
 
 export type QueueConnectionConfig = {
   driver?: string;
@@ -110,5 +111,9 @@ export class QueueServiceProvider extends ServiceProvider {
     setScheduleJobRunner(async (job) => {
       await queue.dispatch(job as never);
     });
+  }
+
+  async boot(): Promise<void> {
+    await discoverJobs(this.app);
   }
 }

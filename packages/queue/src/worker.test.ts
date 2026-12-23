@@ -69,6 +69,42 @@ afterEach(() => {
   setSystemTime();
 });
 
+test("a worker runs a job another process dispatched, as an instance of its class", async () => {
+  const db = await database();
+  // Two managers on one database stand for the web server and a `queue:work` process.
+  const web = new QueueManager({ driver: new DatabaseQueueDriver({ connection: db }) });
+  const worker = new QueueManager({ driver: new DatabaseQueueDriver({ connection: db }) });
+  setQueue(web);
+  await web.dispatch(new GenerateReport(7));
+
+  worker.registerJob(GenerateReport);
+  expect(await worker.work()).toBe(1);
+  expect(ran).toEqual(["report-7"]);
+  expect(await count(db, "jobs")).toBe(0);
+  await db.close();
+});
+
+test("a job no process registered goes to failed_jobs with a hint, ready for a retry", async () => {
+  const db = await database();
+  const web = new QueueManager({ driver: new DatabaseQueueDriver({ connection: db }) });
+  const worker = new QueueManager({
+    driver: new DatabaseQueueDriver({ connection: db }),
+    failed: new DatabaseFailedJobRepository({ connection: db }),
+  });
+  await web.dispatch(new GenerateReport(1));
+
+  await worker.work();
+  const [failed] = await worker.failed!.all();
+  expect(failed!.exception).toContain("No handler for job [GenerateReport]. Is its class in app/Jobs");
+  expect(await count(db, "jobs")).toBe(0);
+
+  worker.registerJob(GenerateReport);
+  expect(await worker.retry(failed!.id)).toBe(true);
+  await worker.work();
+  expect(ran).toEqual(["report-1"]);
+  await db.close();
+});
+
 test("a job's static jobName is the name it is stored and found under", async () => {
   const db = await database();
   const web = new QueueManager({ driver: new DatabaseQueueDriver({ connection: db }) });
@@ -78,7 +114,8 @@ test("a job's static jobName is the name it is stored and found under", async ()
   expect(jobNameOf(NamedJob)).toBe("reports.named");
   expect(new NamedJob().getName()).toBe("reports.named");
 
-  await web.work();
+  const worker = new QueueManager({ driver: new DatabaseQueueDriver({ connection: db }) }).registerJob(NamedJob);
+  await worker.work();
   expect(ran).toEqual(["named"]);
   await db.close();
 });

@@ -360,6 +360,15 @@ bunyad queue:work --tries=3 --timeout=120
 
 `--once` exits when the queue is empty. `--sleep` is the idle poll interval in seconds (default `1`). `--tries` and `--timeout` set the defaults for jobs that do not set their own. The worker stops on SIGINT/SIGTERM.
 
+The worker is a separate process from your web server, so at boot it registers every job class exported from `app/Jobs` (default or named exports). For a job class kept anywhere else, register it in a service provider's `boot`, or the worker records the job as failed with a hint:
+
+```ts
+import { Queue } from "@bunyad/queue";
+import ImportFeed from "@/Feeds/ImportFeed.ts";
+
+Queue.registerJob(ImportFeed);
+```
+
 | Command | Role |
 | --- | --- |
 | `queue:work` | Daemon (or `--once`) that pops and runs jobs. |

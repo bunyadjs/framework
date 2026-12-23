@@ -317,6 +317,11 @@ export const Queue = {
     return queue().later(delay, job);
   },
 
+  /** Let this process run a job class it never dispatched (see `QueueManager.registerJob`). */
+  registerJob(Class: JobClass): QueueManager {
+    return queue().registerJob(Class);
+  },
+
   size(queueName = "default"): Promise<number> {
     return queue().size(queueName);
   },
