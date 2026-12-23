@@ -21,7 +21,7 @@ bun run dev
 | Area | Where |
 | --- | --- |
 | Billing | `/billing` (`BillingController`): upgrade through Stripe Checkout, manage the card in the Stripe billing portal. `User` is `Billable`; the plan columns come from `database/migrations/2026_09_28_000000_add_billing_columns_to_users_table.ts`. |
-| Welcome email | Registering dispatches `SendWelcomeEmailJob`, which sends `WelcomeMail`. `QUEUE_CONNECTION=memory` runs jobs in process; use `database` or `redis` in production. |
+| Welcome email | Registering dispatches `SendWelcomeEmailJob`, which sends `WelcomeMail`. `QUEUE_CONNECTION=memory` runs jobs in process; use `database` (after `bunyad queue:table` and `bunyad migrate`) or `redis` in production, with `bunyad queue:work` running beside the server. |
 | Admin | `/admin` behind `can:admin`. `AppServiceProvider` lets the first account in; replace the gate with a role check when you need more admins. The sidebar shows the link only to admins. |
 
 ## Stripe

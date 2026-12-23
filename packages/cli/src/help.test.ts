@@ -34,3 +34,11 @@ test("make:<kind> --help falls back to the make:* entry", async () => {
   const out = await capture(["make:model", "--help"]);
   expect(out).toContain("controller|model");
 });
+
+test("optionValue reads --name=value and --name value", async () => {
+  const { optionValue } = await import("./cli.ts");
+  expect(optionValue(["--queue=podcasts"], "--queue")).toBe("podcasts");
+  expect(optionValue(["--queue", "podcasts"], "--queue")).toBe("podcasts");
+  expect(optionValue(["--sleep", "--once"], "--sleep")).toBe("");
+  expect(optionValue(["--once"], "--queue")).toBeUndefined();
+});

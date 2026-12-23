@@ -35,4 +35,10 @@ export interface QueueDriver {
   push(queue: string, payload: JobPayload): Promise<void>;
   pop(queue: string): Promise<JobPayload | undefined>;
   size(queue: string): Promise<number>;
+  /**
+   * Called when the worker is done with a job `pop` returned: it ran, failed
+   * for good, or was pushed again for a retry. A driver that has this keeps the
+   * job reserved until then, so a worker that stops mid-job does not lose it.
+   */
+  ack?(queue: string, payload: JobPayload): Promise<void>;
 }

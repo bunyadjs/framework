@@ -4,7 +4,7 @@ import type {
   QueueDriver,
 } from "@bunyad/contracts";
 import type { FailedJobRepository } from "./failed.ts";
-import type { Job } from "./job.ts";
+import { jobNameOf, SET_JOB_SIGNAL, type Job, type JobClass } from "./job.ts";
 import { MemoryQueueDriver } from "./memory-driver.ts";
 import { PendingDispatch } from "./pending-dispatch.ts";
 import {
@@ -22,7 +22,8 @@ import {
 } from "./unique.ts";
 import { applyQueueRoute, queueRoutes } from "./queue-routes.ts";
 
-export type JobHandler = (data: unknown) => void | Promise<void>;
+/** Runs one job. `signal` is aborted when the job passes its timeout. */
+export type JobHandler = (data: unknown, signal: AbortSignal) => void | Promise<void>;
 
 export type QueueConnectionName = "sync" | "memory" | "database" | "redis";
 
@@ -95,28 +96,75 @@ function jobWorkerOptions(job: Job): {
   };
 }
 
+/** Thrown when a job runs past its `timeout`. */
+export class JobTimeoutError extends Error {
+  constructor(readonly job: string, readonly seconds: number) {
+    super("Job timed out");
+    this.name = "JobTimeoutError";
+  }
+}
+
+/** How long a timed-out job gets to stop after its signal is aborted. */
+const TIMEOUT_GRACE_MS = 1000;
+
+/**
+ * Run a job, aborting its signal and rejecting once it passes `timeoutSeconds`.
+ * `onStuck` is called when the job keeps running after the abort for longer
+ * than the grace period: it ignores the signal and the worker cannot stop it.
+ */
 async function runWithTimeout(
-  run: () => void | Promise<void>,
+  run: (signal: AbortSignal) => void | Promise<void>,
   timeoutSeconds: number,
+  name: string,
+  onStuck: () => void,
 ): Promise<void> {
+  const controller = new AbortController();
   if (!timeoutSeconds || timeoutSeconds <= 0) {
-    await run();
+    await run(controller.signal);
     return;
   }
+  let settled = false;
+  const running = Promise.resolve()
+    .then(() => run(controller.signal))
+    .finally(() => {
+      settled = true;
+    });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      Promise.resolve().then(run),
+      running,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("Job timed out")),
-          timeoutSeconds * 1000,
-        );
+        timer = setTimeout(() => {
+          const error = new JobTimeoutError(name, timeoutSeconds);
+          controller.abort(error);
+          reject(error);
+        }, timeoutSeconds * 1000);
       }),
     ]);
+  } catch (error) {
+    if (error instanceof JobTimeoutError) {
+      running.catch(() => {});
+      await Promise.race([running.catch(() => {}), Bun.sleep(TIMEOUT_GRACE_MS)]);
+      if (!settled) onStuck();
+    }
+    throw error;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
+}
+
+/**
+ * Build a job instance from the plain fields a serializing driver stored, so
+ * `handle()` runs with its class's methods, getters and defaults.
+ */
+function hydrateJob(Class: JobClass, data: unknown): Job {
+  let job: Job;
+  try {
+    job = new (Class as unknown as new () => Job)();
+  } catch {
+    job = Object.create(Class.prototype) as Job;
+  }
+  return Object.assign(job, data);
 }
 
 function jobPayloadData(job: Job, driverSerializes: boolean): {
@@ -142,6 +190,8 @@ function nowSeconds(): number {
  */
 export class QueueManager {
   readonly #handlers = new Map<string, JobHandler>();
+  readonly #jobClasses = new Map<string, JobClass>();
+  #stuckJob: string | undefined;
   readonly #defaultQueue: string;
   #tries: number;
   #defaultTimeout: number | undefined;
@@ -198,18 +248,36 @@ export class QueueManager {
     return this;
   }
 
-  #ensureJobHandler(job: Job): void {
-    const name = job.constructor.name;
-    if (this.#handlers.has(name)) return;
-    const proto = Object.getPrototypeOf(job) as object;
-    this.register(name, async (data) => {
-      if (isJobInstance(data)) {
-        await runJob(data);
-        return;
-      }
-      const handle = (proto as Job).handle;
-      await handle.call(data as Job);
+  /**
+   * Register a job class so this process can run it when another process
+   * dispatched it (a `queue:work` worker taking jobs the web server queued).
+   * Classes in `app/Jobs` are registered at boot; call this for jobs elsewhere.
+   */
+  registerJob(Class: JobClass): this {
+    const name = jobNameOf(Class);
+    this.#jobClasses.set(name, Class);
+    return this.register(name, async (data) => {
+      await runJob(isJobInstance(data) ? data : hydrateJob(Class, data));
     });
+  }
+
+  /** Whether a handler or job class is registered under `name`. */
+  hasJob(name: string): boolean {
+    return this.#handlers.has(name);
+  }
+
+  /**
+   * Name of a job that ran past its timeout and kept running after its signal
+   * was aborted. The worker cannot stop it; `queue:work` exits so a process
+   * supervisor starts a clean worker.
+   */
+  get stuckJob(): string | undefined {
+    return this.#stuckJob;
+  }
+
+  #ensureJobHandler(job: Job): void {
+    if (this.#handlers.has(jobNameOf(job))) return;
+    this.registerJob(job.constructor as JobClass);
   }
 
   #serializeChain(jobs: Job[]): ChainedJobPayload[] {
@@ -220,7 +288,7 @@ export class QueueManager {
       const { data, serializesModels } = jobPayloadData(job, driverSerializes);
       const worker = jobWorkerOptions(job);
       return {
-        name: job.constructor.name,
+        name: jobNameOf(job),
         data,
         queue: job.queue,
         maxTries: job.tries,
@@ -329,7 +397,7 @@ export class QueueManager {
           : undefined;
 
     const worker = jobWorkerOptions(job);
-    return this.push(job.constructor.name, data, job.queue, {
+    return this.push(jobNameOf(job), data, job.queue, {
       maxTries: job.tries,
       delay,
       chain: options.chain ? this.#serializeChain(options.chain) : undefined,
@@ -365,6 +433,9 @@ export class QueueManager {
       } catch (err) {
         await fireQueueHook("exceptionOccurred", payload, err);
         throw err;
+      } finally {
+        // Ran, retried (pushed again) or failed: the driver can forget this copy.
+        await this.driver.ack?.(queue, payload);
       }
       ran += 1;
     }
@@ -395,6 +466,8 @@ export class QueueManager {
     while (!options.signal?.aborted) {
       const ran = await this.work(queue, 1);
       total += ran;
+      // A timed-out job is still running; taking more jobs would run beside it.
+      if (this.#stuckJob) break;
       if (ran === 0) {
         if (options.once) break;
         await Bun.sleep(sleepMs);
@@ -453,16 +526,38 @@ export class QueueManager {
 
     const handler = this.#handlers.get(payload.name);
     if (!handler) {
-      throw new Error(`No handler registered for job [${payload.name}].`);
+      const error = new Error(
+        `No handler for job [${payload.name}]. Is its class in app/Jobs, exported, ` +
+          `and named [${payload.name}]? Jobs kept elsewhere need Queue.registerJob(JobClass) at boot.`,
+      );
+      // Keep it for `queue:retry` once the class is deployed.
+      if (this.#failed) {
+        await this.#failed.store({
+          id: payload.id,
+          queue,
+          payload: { id: payload.id, name: payload.name, data: payload.data, attempts: payload.attempts, chain: internal.chain, batchId: internal.batchId },
+          exception: error.stack ?? error.message,
+          failedAt: nowSeconds(),
+        });
+        return;
+      }
+      throw error;
     }
 
     const maxTries = internal.maxTries ?? this.#tries;
+    // Runs counted before this one whose worker stopped mid-job (the database
+    // and redis drivers count those) can already use up every try.
+    const interrupted = maxTries > 0 && payload.attempts >= maxTries;
     payload.attempts += 1;
 
-    const data = (await restoreJobFields(
+    let data = (await restoreJobFields(
       payload.data,
       payload.serializesModels === true,
     )) as unknown;
+    const JobClassForName = this.#jobClasses.get(payload.name);
+    if (JobClassForName && !isJobInstance(data)) {
+      data = hydrateJob(JobClassForName, data);
+    }
 
     if (isJobInstance(data) && jobImplementsUnique(data) && jobUniqueUntilProcessing(data)) {
       await releaseUniqueJobLock(data);
@@ -533,8 +628,27 @@ export class QueueManager {
       throw error;
     };
 
+    if (interrupted) {
+      await failPermanently(
+        new Error(
+          `Job [${payload.name}] has been attempted too many times: a worker stopped while running it.`,
+        ),
+      );
+      return;
+    }
+
     try {
-      await runWithTimeout(() => handler(data), timeoutSeconds);
+      await runWithTimeout(
+        (signal) => {
+          if (isJobInstance(data) && typeof data[SET_JOB_SIGNAL] === "function") data[SET_JOB_SIGNAL](signal);
+          return handler(data, signal);
+        },
+        timeoutSeconds,
+        payload.name,
+        () => {
+          this.#stuckJob = payload.name;
+        },
+      );
       if (isJobInstance(data) && data.isReleased()) {
         // Overlap / rate-limit release: re-queue without consuming an attempt.
         payload.attempts = Math.max(0, payload.attempts - 1);
@@ -555,7 +669,7 @@ export class QueueManager {
       }
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
-      const timedOut = error.message === "Job timed out";
+      const timedOut = error instanceof JobTimeoutError;
       if (
         timedOut &&
         isJobInstance(data) &&

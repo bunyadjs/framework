@@ -2,9 +2,9 @@
  * Copy the starter kits into `packages/cli/templates/` so the published CLI can
  * scaffold apps without the monorepo. Run by the CLI's `build` script.
  */
-import { cpSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { isRuntimeArtifact } from "../src/new.ts";
+import { GITIGNORE_PLACEHOLDER, isRuntimeArtifact } from "../src/new.ts";
 
 const cliDir = resolve(import.meta.dir, "..");
 const source = resolve(cliDir, "../../templates");
@@ -30,6 +30,11 @@ for (const entry of readdirSync(source, { withFileTypes: true })) {
   if (!entry.isDirectory() || !entry.name.endsWith("-classic") || !kits.includes(entry.name.replace(/-classic$/, ""))) continue;
   const from = join(source, entry.name);
   cpSync(from, join(dest, entry.name), { recursive: true, filter: (path) => !isRuntimeArtifact(relative(from, path)) });
+}
+// npm leaves every file named `.gitignore` out of a package, so ship it under
+// another name; `bunyad new` renames it back (see restoreGitignores in new.ts).
+for (const path of new Bun.Glob("**/.gitignore").scanSync({ cwd: dest, dot: true })) {
+  renameSync(join(dest, path), join(dest, path.replace(/\.gitignore$/, GITIGNORE_PLACEHOLDER)));
 }
 // Kits extend this; a scaffolded app inlines it (see makeStandalone in new.ts).
 cpSync(resolve(cliDir, "../../tsconfig.base.json"), join(dest, "tsconfig.base.json"));

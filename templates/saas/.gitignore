@@ -1,1 +1,27 @@
+# Dependencies
+node_modules/
+
+# Secrets: keep .env.example, never .env
+.env
+.env.*
+!.env.example
+
+# Local databases
+database/*.sqlite
+database/*.sqlite-*
+
+# Files the app writes while it runs
+storage/app/*
+storage/framework/*
+storage/logs/*
+*.log
+
+# Build output
+.build/
+public/build/
+public/storage
 .bunyad/entry.tsx
+
+# Editors and OS
+.DS_Store
+.idea/

@@ -43,41 +43,30 @@ export default {
 | --- | --- |
 | `sync` | Runs the job in the current process as soon as it is dispatched. |
 | `memory` | Stores payloads in process memory. Lost when the process exits. |
-| `database` | Stores JSON payloads in a `jobs` table. Requires the jobs migration. |
+| `database` | Stores JSON payloads in a `jobs` table. Run `bunyad queue:table` for the migration. |
 | `redis` | Uses Redis lists. Needs `REDIS_URL` (or the connection `url`). |
+
+With `database` and `redis`, a worker reserves the job it takes and removes it only when the job has run, failed for good, or been queued again for a retry. If the worker stops mid-job (a deploy, a crash, a kill), the job stays reserved and runs again once `retryAfter` seconds have passed (default `90`). Each of those interrupted runs counts as an attempt, so a job that keeps killing its worker ends in failed jobs once its `tries` are used. Set `retryAfter` longer than your slowest job, or the job runs a second time while the first run is still going:
+
+```ts
+connections: {
+  database: { driver: "database", retryAfter: 600 },
+  redis: { driver: "redis", connection: "default", retryAfter: 600 },
+},
+```
 
 Failed jobs use a memory repository by default. When the active driver is `database`, or `failed.driver` / `QUEUE_FAILED_DRIVER` is `database`, failures go to a `failed_jobs` table.
 
 ### Database tables
 
-For the database driver, create the jobs table:
+The database driver needs a `jobs` table, durable failed jobs a `failed_jobs` table, and batches a `job_batches` table. One command writes a migration for all three:
 
-```ts
-await schema.create("jobs", (table) => {
-  table.id();
-  table.string("queue");
-  table.text("payload");
-  table.integer("attempts").default(0);
-  table.integer("reserved_at").nullable();
-  table.integer("available_at");
-  table.integer("created_at");
-});
+```shell
+bunyad queue:table
+bunyad migrate
 ```
 
-For durable failed jobs:
-
-```ts
-await schema.create("failed_jobs", (table) => {
-  table.id();
-  table.string("uuid").unique();
-  table.string("queue");
-  table.text("payload");
-  table.text("exception");
-  table.integer("failed_at");
-});
-```
-
-Batches that should survive restarts need `job_batches` and an explicit `setBatchRepository(new DatabaseBatchRepository({ connection }))`. The framework default batch store is in memory.
+`queue:work` stops with that hint when the `jobs` table is missing. With the `database` driver, batches are stored in `job_batches`; with other drivers they stay in memory unless you call `setBatchRepository(new DatabaseBatchRepository({ connection }))`.
 
 ## Creating jobs
 
@@ -124,7 +113,41 @@ export default class ProcessPodcast extends Job {
 | `delay` | Seconds before the job is available (ignored by `sync`). |
 | `afterCommit` | Wait for the outermost DB transaction to commit before pushing. |
 
-`Job` also exposes `timeout`, `backoff`, `retryUntil`, and `maxExceptions` for your own use. The worker today retries by `tries` only.
+| `timeout` | Seconds the job may run (default `60`, `0` for no limit). See [Timeouts](#timeouts). |
+| `backoff` | Seconds to wait before a retry: one number, or one per attempt (`[10, 60, 300]`). |
+| `retryUntil()` | Return a `Date` (or Unix seconds); no retries start after it. |
+| `maxExceptions` | Fail for good after this many thrown errors, even with `tries` left. |
+
+### Job names
+
+A job is stored under its class name, and the worker finds the class again by that name. Set a static `jobName` when a bundler may rename classes, or when two job classes share a name:
+
+```ts
+export default class ProcessPodcast extends Job {
+  static jobName = "podcasts.process";
+  // …
+}
+```
+
+Keep the name stable: jobs already in the queue keep the old one.
+
+### Timeouts
+
+When a job runs past its `timeout`, the worker aborts `this.signal` and counts the run as failed (it is retried while `tries` remain, or failed at once when `shouldFailOnTimeout()` returns `true`). JavaScript cannot stop a running function from outside, so pass the signal to the work you start and check it in long loops:
+
+```ts
+async handle(): Promise<void> {
+  const response = await fetch(this.url, { signal: this.signal });
+  const ffmpeg = Bun.spawn(["ffmpeg", "-i", this.input, this.output], { signal: this.signal });
+  await ffmpeg.exited;
+  for (const row of rows) {
+    if (this.signal.aborted) return;
+    // …
+  }
+}
+```
+
+If the job is still running one second after the abort, `queue:work` exits with code `1` so it does not run beside the next job. Run workers under a process supervisor (systemd, Supervisor, a container restart policy) so a new worker starts.
 
 Inside `handle` you can call `this.delete()`, `this.release(seconds)`, or `this.fail()`. Override `failed(error)` for permanent failures. Override `middleware()` to return job middleware (see below).
 
@@ -342,13 +365,24 @@ bunyad queue:work
 bunyad queue:work --queue=podcasts
 bunyad queue:work --once
 bunyad queue:work --sleep=3
+bunyad queue:work --tries=3 --timeout=120
 ```
 
-`--once` exits when the queue is empty. `--sleep` is the idle poll interval in seconds (default `1`). The worker stops on SIGINT/SIGTERM.
+`--once` exits when the queue is empty. `--sleep` is the idle poll interval in seconds (default `1`). `--tries` and `--timeout` set the defaults for jobs that do not set their own. The worker stops on SIGINT/SIGTERM.
+
+The worker is a separate process from your web server, so at boot it registers every job class exported from `app/Jobs` (default or named exports). For a job class kept anywhere else, register it in a service provider's `boot`, or the worker records the job as failed with a hint:
+
+```ts
+import { Queue } from "@bunyad/queue";
+import ImportFeed from "@/Feeds/ImportFeed.ts";
+
+Queue.registerJob(ImportFeed);
+```
 
 | Command | Role |
 | --- | --- |
 | `queue:work` | Daemon (or `--once`) that pops and runs jobs. |
+| `queue:table` | Write the migration for `jobs`, `failed_jobs` and `job_batches`. |
 | `queue:status [name]` | Pending size and failed count. |
 | `queue:failed` | List failed jobs. |
 | `queue:retry <uuid>` | Re-queue one failed job. |

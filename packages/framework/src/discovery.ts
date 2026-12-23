@@ -13,6 +13,7 @@ import {
 import { Live, type LiveComponentClass } from "@bunyad/live-components";
 import { registerMailable, type MailableConstructor } from "@bunyad/mail";
 import type { Model } from "@bunyad/orm";
+import { getQueue, Job, type JobClass } from "@bunyad/queue";
 import { liveComponentName, routeTreeOf } from "@bunyad/router";
 import { getViewFactory, type ComponentClass } from "@bunyad/view";
 import { tokenGuardUsing } from "./token-guard-using.ts";
@@ -23,6 +24,7 @@ type PolicyModelClass = abstract new (...args: never[]) => object;
 export type PreloadedDiscovery = {
   live?: Array<[string, LiveComponentClass]>;
   mailables?: MailableConstructor[];
+  jobs?: JobClass[];
   viewComponents?: Array<[string, ComponentClass]>;
   policies?: Array<[PolicyModelClass, PolicyClass]>;
   user?: ModelClass;
@@ -141,6 +143,35 @@ export async function discoverMailables(app: Application): Promise<void> {
   for (const value of exported) {
     if (isClass(value)) {
       registerMailable(value as MailableConstructor);
+    }
+  }
+}
+
+function isJobClass(value: unknown): value is JobClass {
+  return typeof value === "function" && value.prototype instanceof Job;
+}
+
+/**
+ * Register the job classes in `app/Jobs` with the queue, so a `queue:work`
+ * process can run jobs the web server dispatched. Every exported `Job`
+ * subclass counts, default or named.
+ */
+export async function discoverJobs(app: Application): Promise<void> {
+  const queue = getQueue();
+  if (!queue) return;
+  const cached = preloaded?.jobs;
+  if (cached) {
+    for (const Class of cached) queue.registerJob(Class);
+    return;
+  }
+
+  const files = await listFiles(app.path("Jobs"), "**/*.{ts,tsx}");
+  const modules = await Promise.all(
+    files.filter((file) => !/\.test\.tsx?$/.test(file)).map((file) => import(file) as Promise<Record<string, unknown>>),
+  );
+  for (const mod of modules) {
+    for (const value of new Set(Object.values(mod))) {
+      if (isJobClass(value)) queue.registerJob(value);
     }
   }
 }
