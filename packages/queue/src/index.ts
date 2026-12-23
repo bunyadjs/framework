@@ -21,6 +21,7 @@ export {
   setQueue,
   getQueue,
   dispatch,
+  JobTimeoutError,
   type JobHandler,
   type QueueManagerOptions,
   type QueueConnectionName,

@@ -4,7 +4,7 @@ import type {
   QueueDriver,
 } from "@bunyad/contracts";
 import type { FailedJobRepository } from "./failed.ts";
-import { jobNameOf, type Job, type JobClass } from "./job.ts";
+import { jobNameOf, SET_JOB_SIGNAL, type Job, type JobClass } from "./job.ts";
 import { MemoryQueueDriver } from "./memory-driver.ts";
 import { PendingDispatch } from "./pending-dispatch.ts";
 import {
@@ -22,7 +22,8 @@ import {
 } from "./unique.ts";
 import { applyQueueRoute, queueRoutes } from "./queue-routes.ts";
 
-export type JobHandler = (data: unknown) => void | Promise<void>;
+/** Runs one job. `signal` is aborted when the job passes its timeout. */
+export type JobHandler = (data: unknown, signal: AbortSignal) => void | Promise<void>;
 
 export type QueueConnectionName = "sync" | "memory" | "database" | "redis";
 
@@ -95,25 +96,58 @@ function jobWorkerOptions(job: Job): {
   };
 }
 
+/** Thrown when a job runs past its `timeout`. */
+export class JobTimeoutError extends Error {
+  constructor(readonly job: string, readonly seconds: number) {
+    super("Job timed out");
+    this.name = "JobTimeoutError";
+  }
+}
+
+/** How long a timed-out job gets to stop after its signal is aborted. */
+const TIMEOUT_GRACE_MS = 1000;
+
+/**
+ * Run a job, aborting its signal and rejecting once it passes `timeoutSeconds`.
+ * `onStuck` is called when the job keeps running after the abort for longer
+ * than the grace period: it ignores the signal and the worker cannot stop it.
+ */
 async function runWithTimeout(
-  run: () => void | Promise<void>,
+  run: (signal: AbortSignal) => void | Promise<void>,
   timeoutSeconds: number,
+  name: string,
+  onStuck: () => void,
 ): Promise<void> {
+  const controller = new AbortController();
   if (!timeoutSeconds || timeoutSeconds <= 0) {
-    await run();
+    await run(controller.signal);
     return;
   }
+  let settled = false;
+  const running = Promise.resolve()
+    .then(() => run(controller.signal))
+    .finally(() => {
+      settled = true;
+    });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      Promise.resolve().then(run),
+      running,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("Job timed out")),
-          timeoutSeconds * 1000,
-        );
+        timer = setTimeout(() => {
+          const error = new JobTimeoutError(name, timeoutSeconds);
+          controller.abort(error);
+          reject(error);
+        }, timeoutSeconds * 1000);
       }),
     ]);
+  } catch (error) {
+    if (error instanceof JobTimeoutError) {
+      running.catch(() => {});
+      await Promise.race([running.catch(() => {}), Bun.sleep(TIMEOUT_GRACE_MS)]);
+      if (!settled) onStuck();
+    }
+    throw error;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -157,6 +191,7 @@ function nowSeconds(): number {
 export class QueueManager {
   readonly #handlers = new Map<string, JobHandler>();
   readonly #jobClasses = new Map<string, JobClass>();
+  #stuckJob: string | undefined;
   readonly #defaultQueue: string;
   #tries: number;
   #defaultTimeout: number | undefined;
@@ -229,6 +264,15 @@ export class QueueManager {
   /** Whether a handler or job class is registered under `name`. */
   hasJob(name: string): boolean {
     return this.#handlers.has(name);
+  }
+
+  /**
+   * Name of a job that ran past its timeout and kept running after its signal
+   * was aborted. The worker cannot stop it; `queue:work` exits so a process
+   * supervisor starts a clean worker.
+   */
+  get stuckJob(): string | undefined {
+    return this.#stuckJob;
   }
 
   #ensureJobHandler(job: Job): void {
@@ -422,6 +466,8 @@ export class QueueManager {
     while (!options.signal?.aborted) {
       const ran = await this.work(queue, 1);
       total += ran;
+      // A timed-out job is still running; taking more jobs would run beside it.
+      if (this.#stuckJob) break;
       if (ran === 0) {
         if (options.once) break;
         await Bun.sleep(sleepMs);
@@ -592,7 +638,17 @@ export class QueueManager {
     }
 
     try {
-      await runWithTimeout(() => handler(data), timeoutSeconds);
+      await runWithTimeout(
+        (signal) => {
+          if (isJobInstance(data) && typeof data[SET_JOB_SIGNAL] === "function") data[SET_JOB_SIGNAL](signal);
+          return handler(data, signal);
+        },
+        timeoutSeconds,
+        payload.name,
+        () => {
+          this.#stuckJob = payload.name;
+        },
+      );
       if (isJobInstance(data) && data.isReleased()) {
         // Overlap / rate-limit release: re-queue without consuming an attempt.
         payload.attempts = Math.max(0, payload.attempts - 1);
@@ -613,7 +669,7 @@ export class QueueManager {
       }
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
-      const timedOut = error.message === "Job timed out";
+      const timedOut = error instanceof JobTimeoutError;
       if (
         timedOut &&
         isJobInstance(data) &&

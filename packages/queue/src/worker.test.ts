@@ -207,3 +207,41 @@ test("a job's static jobName is the name it is stored and found under", async ()
   expect(ran).toEqual(["named"]);
   await db.close();
 });
+
+test("a timed-out job's signal is aborted, and a job that stops on it lets the worker go on", async () => {
+  let aborted = false;
+  class Cooperative extends Job {
+    override timeout = 0.05;
+    async handle(): Promise<void> {
+      await new Promise<void>((resolve) => {
+        this.signal.addEventListener("abort", () => {
+          aborted = true;
+          resolve();
+        });
+      });
+    }
+  }
+  const queue = new QueueManager({ connection: "memory", failed: new MemoryFailedJobRepository() });
+  await queue.dispatch(new Cooperative());
+  await queue.daemon({ once: true, sleep: 1 });
+  expect(aborted).toBe(true);
+  expect(queue.stuckJob).toBeUndefined();
+});
+
+test("a timed-out job that ignores its signal stops the worker loop", async () => {
+  let finish!: () => void;
+  class Stubborn extends Job {
+    override timeout = 0.05;
+    async handle(): Promise<void> {
+      await new Promise<void>((resolve) => (finish = resolve));
+    }
+  }
+  const queue = new QueueManager({ connection: "memory", failed: new MemoryFailedJobRepository() });
+  await queue.dispatch(new Stubborn());
+  await queue.dispatch(new GenerateReport(9));
+  const processed = await queue.daemon({ once: true, sleep: 1 });
+  expect(queue.stuckJob).toBe("Stubborn");
+  expect(processed).toBe(1);
+  expect(ran).toEqual([]); // the next job did not start beside the stuck one
+  finish();
+});

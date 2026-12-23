@@ -133,7 +133,10 @@ export default class ProcessPodcast extends Job {
 | `delay` | Seconds before the job is available (ignored by `sync`). |
 | `afterCommit` | Wait for the outermost DB transaction to commit before pushing. |
 
-`Job` also exposes `timeout`, `backoff`, `retryUntil`, and `maxExceptions` for your own use. The worker today retries by `tries` only.
+| `timeout` | Seconds the job may run (default `60`, `0` for no limit). See [Timeouts](#timeouts). |
+| `backoff` | Seconds to wait before a retry: one number, or one per attempt (`[10, 60, 300]`). |
+| `retryUntil()` | Return a `Date` (or Unix seconds); no retries start after it. |
+| `maxExceptions` | Fail for good after this many thrown errors, even with `tries` left. |
 
 ### Job names
 
@@ -147,6 +150,24 @@ export default class ProcessPodcast extends Job {
 ```
 
 Keep the name stable: jobs already in the queue keep the old one.
+
+### Timeouts
+
+When a job runs past its `timeout`, the worker aborts `this.signal` and counts the run as failed (it is retried while `tries` remain, or failed at once when `shouldFailOnTimeout()` returns `true`). JavaScript cannot stop a running function from outside, so pass the signal to the work you start and check it in long loops:
+
+```ts
+async handle(): Promise<void> {
+  const response = await fetch(this.url, { signal: this.signal });
+  const ffmpeg = Bun.spawn(["ffmpeg", "-i", this.input, this.output], { signal: this.signal });
+  await ffmpeg.exited;
+  for (const row of rows) {
+    if (this.signal.aborted) return;
+    // …
+  }
+}
+```
+
+If the job is still running one second after the abort, `queue:work` exits with code `1` so it does not run beside the next job. Run workers under a process supervisor (systemd, Supervisor, a container restart policy) so a new worker starts.
 
 Inside `handle` you can call `this.delete()`, `this.release(seconds)`, or `this.fail()`. Override `failed(error)` for permanent failures. Override `middleware()` to return job middleware (see below).
 

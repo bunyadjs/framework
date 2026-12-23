@@ -4,6 +4,9 @@
  */
 export interface ShouldQueue {}
 
+/** Sets the abort signal a worker hands a job before running it. */
+export const SET_JOB_SIGNAL = Symbol.for("bunyad.queue.setJobSignal");
+
 /** A job class as the queue sees it: anything built with `new` that extends `Job`. */
 export type JobClass = (abstract new (...args: never[]) => Job) & { jobName?: string };
 
@@ -79,10 +82,26 @@ export abstract class Job implements ShouldQueue {
   #released = false;
   #failed = false;
   #releaseDelay = 0;
+  #signal: AbortSignal | undefined;
 
   /** Unique job type name: the class's static `jobName`, or the class name. */
   get name(): string {
     return jobNameOf(this);
+  }
+
+  /**
+   * Aborted when the job runs past its `timeout`. Pass it on to work that can
+   * be cancelled (`fetch(url, { signal })`, `Bun.spawn(cmd, { signal })`) and
+   * check `signal.aborted` in long loops; the worker cannot stop code that
+   * ignores it.
+   */
+  get signal(): AbortSignal {
+    this.#signal ??= new AbortController().signal;
+    return this.#signal;
+  }
+
+  [SET_JOB_SIGNAL](signal: AbortSignal): void {
+    this.#signal = signal;
   }
 
   getName(): string {

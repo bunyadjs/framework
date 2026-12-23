@@ -5,6 +5,7 @@
   "DatabaseFailedJobRepository",
   "DatabaseQueueDriver",
   "Job",
+  "JobTimeoutError",
   "Limit",
   "MemoryBatchRepository",
   "MemoryFailedJobRepository",

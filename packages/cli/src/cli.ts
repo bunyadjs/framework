@@ -685,6 +685,15 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
     if (once) {
       console.log(`Processed ${total} job(s).`);
     }
+    if (queue.stuckJob) {
+      // The job's code is still running and nothing in this process can stop
+      // it; exiting does, and a process supervisor starts a clean worker.
+      console.error(
+        `Job [${queue.stuckJob}] passed its timeout and kept running after its signal was aborted. ` +
+          "Stopping the worker so it does not run beside the next job. Pass this.signal to fetch, Bun.spawn and long loops.",
+      );
+      process.exit(1);
+    }
   },
 
   async "queue:failed"() {
