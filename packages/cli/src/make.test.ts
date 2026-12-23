@@ -190,3 +190,44 @@ test("make:test goes in _tests beside the code in a folders app, and in tests/ i
   });
   expect(await readFile(join(classic, "tests/Feature/LoginTest.ts"), "utf8")).toContain('await import("../../server.ts")');
 });
+
+test("queue:table writes a migration whose tables the database queue runs on", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bunyad-queue-table-"));
+  await withCwd(root, async () => {
+    await makeCommands["queue:table"]!([]);
+    await makeCommands["queue:table"]!([]); // a second run keeps the first file
+  });
+  const { readdir } = await import("node:fs/promises");
+  const files = await readdir(join(root, "database/migrations"));
+  expect(files.filter((f) => f.endsWith("_create_jobs_table.ts"))).toHaveLength(1);
+
+  const { connectSqlite, migrate } = await import("@bunyad/database");
+  const { DatabaseFailedJobRepository, DatabaseQueueDriver, Job, QueueManager } = await import("@bunyad/queue");
+  const db = connectSqlite({ path: ":memory:" });
+  await migrate(db, join(root, "database/migrations"));
+
+  const ran: number[] = [];
+  class Ping extends Job {
+    constructor(readonly n: number) {
+      super();
+    }
+    handle(): void {
+      ran.push(this.n);
+    }
+  }
+  class Broken extends Job {
+    handle(): void {
+      throw new Error("nope");
+    }
+  }
+  const queue = new QueueManager({
+    driver: new DatabaseQueueDriver({ connection: db }),
+    failed: new DatabaseFailedJobRepository({ connection: db }),
+  });
+  await queue.dispatch(new Ping(1));
+  await queue.dispatch(new Broken());
+  expect(await queue.work("default", 5)).toBe(2);
+  expect(ran).toEqual([1]);
+  expect((await queue.failed!.all()).map((f) => f.payload.name)).toEqual(["Broken"]);
+  await db.close();
+});

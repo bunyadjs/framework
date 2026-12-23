@@ -4,7 +4,7 @@ All `@bunyad/*` packages and `create-bunyad` share one version number and are re
 
 ## Unreleased
 
-Queue and starter-kit fixes. Existing code does not need changes.
+Queue and starter-kit fixes. Existing code does not need changes, and `jobs` tables built from the old docs keep working.
 
 ### Fixed
 
@@ -14,6 +14,10 @@ Queue and starter-kit fixes. Existing code does not need changes.
 - **Job names survive bundlers.** The stored name came from `constructor.name`, which minifiers rename. A static `jobName` on a job class now sets the name it is stored and found under; `getName()` returns it.
 - **`queue:work --queue=name` and the other `--option=value` forms are read.** Only `--queue name` worked, so the documented form silently worked the default queue.
 - **New apps get a full `.gitignore`.** npm leaves files named `.gitignore` out of packages, so apps scaffolded from the published CLI had none, and the kits' own file listed only `.bunyad/entry.tsx`. Every kit now ignores `.env`, `node_modules/`, local SQLite databases, `storage/` runtime files and build output, and the CLI ships the file as `_gitignore` and renames it when it creates an app.
+
+### Added
+
+- **`bunyad queue:table`** writes one migration for the `jobs`, `failed_jobs` and `job_batches` tables. `queue:work` names the command when the `jobs` table is missing.
 
 ## 0.2.0-beta.11
 

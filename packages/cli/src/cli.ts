@@ -12,7 +12,7 @@ import {
 import { Crypt } from "@bunyad/common";
 import { compile } from "@bunyad/compiler";
 import { createViewPlugin } from "@bunyad/view";
-import { getQueue } from "@bunyad/queue";
+import { DatabaseQueueDriver, getQueue } from "@bunyad/queue";
 import {
   getSchedule,
   setScheduleCommandRunner,
@@ -193,6 +193,7 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
     console.log("  db:seed        Seed the database");
     console.log("  db:wipe        Drop all tables");
     console.log("  queue:work     Process queued jobs");
+    console.log("  queue:table    Write the migration for the database queue's tables");
     console.log("  queue:failed   List failed jobs");
     console.log("  queue:retry    Retry a failed job (or --all)");
     console.log("  queue:flush    Delete all failed jobs");
@@ -669,6 +670,21 @@ const commands: Record<string, (args: string[]) => Promise<void>> = {
       queue.tries = tries;
     }
     installShutdownHandlers();
+
+    if (queue.driver instanceof DatabaseQueueDriver) {
+      try {
+        await queue.size(queueName);
+      } catch (error) {
+        const message = (error as Error).message;
+        if (/no such table|does(n't| not) exist|undefined table/i.test(message)) {
+          console.error(`The queue table [${queue.driver.table}] does not exist.`);
+          console.error("Create it with `bunyad queue:table`, then `bunyad migrate`.");
+          process.exitCode = 1;
+          return;
+        }
+        throw error;
+      }
+    }
 
     console.log(
       `queue:work starting (connection=${process.env.QUEUE_CONNECTION ?? "sync"}, queue=${queueName}${once ? ", once" : ""}${tries !== undefined ? `, tries=${tries}` : ""}${timeout !== undefined ? `, timeout=${timeout}` : ""})`,

@@ -43,7 +43,7 @@ export default {
 | --- | --- |
 | `sync` | Runs the job in the current process as soon as it is dispatched. |
 | `memory` | Stores payloads in process memory. Lost when the process exits. |
-| `database` | Stores JSON payloads in a `jobs` table. Requires the jobs migration. |
+| `database` | Stores JSON payloads in a `jobs` table. Run `bunyad queue:table` for the migration. |
 | `redis` | Uses Redis lists. Needs `REDIS_URL` (or the connection `url`). |
 
 With `database` and `redis`, a worker reserves the job it takes and removes it only when the job has run, failed for good, or been queued again for a retry. If the worker stops mid-job (a deploy, a crash, a kill), the job stays reserved and runs again once `retryAfter` seconds have passed (default `90`). Each of those interrupted runs counts as an attempt, so a job that keeps killing its worker ends in failed jobs once its `tries` are used. Set `retryAfter` longer than your slowest job, or the job runs a second time while the first run is still going:
@@ -59,34 +59,14 @@ Failed jobs use a memory repository by default. When the active driver is `datab
 
 ### Database tables
 
-For the database driver, create the jobs table:
+The database driver needs a `jobs` table, durable failed jobs a `failed_jobs` table, and batches a `job_batches` table. One command writes a migration for all three:
 
-```ts
-await schema.create("jobs", (table) => {
-  table.id();
-  table.string("queue");
-  table.text("payload");
-  table.integer("attempts").default(0);
-  table.integer("reserved_at").nullable();
-  table.integer("available_at");
-  table.integer("created_at");
-});
+```shell
+bunyad queue:table
+bunyad migrate
 ```
 
-For durable failed jobs:
-
-```ts
-await schema.create("failed_jobs", (table) => {
-  table.id();
-  table.string("uuid").unique();
-  table.string("queue");
-  table.text("payload");
-  table.text("exception");
-  table.integer("failed_at");
-});
-```
-
-Batches that should survive restarts need `job_batches` and an explicit `setBatchRepository(new DatabaseBatchRepository({ connection }))`. The framework default batch store is in memory.
+`queue:work` stops with that hint when the `jobs` table is missing. With the `database` driver, batches are stored in `job_batches`; with other drivers they stay in memory unless you call `setBatchRepository(new DatabaseBatchRepository({ connection }))`.
 
 ## Creating jobs
 
@@ -402,6 +382,7 @@ Queue.registerJob(ImportFeed);
 | Command | Role |
 | --- | --- |
 | `queue:work` | Daemon (or `--once`) that pops and runs jobs. |
+| `queue:table` | Write the migration for `jobs`, `failed_jobs` and `job_batches`. |
 | `queue:status [name]` | Pending size and failed count. |
 | `queue:failed` | List failed jobs. |
 | `queue:retry <uuid>` | Re-queue one failed job. |
