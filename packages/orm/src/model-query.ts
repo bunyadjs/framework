@@ -302,6 +302,9 @@ function plainColumnList(columns: string[]): string | null {
   return columns.join(", ");
 }
 
+/** Internal key: see `ModelQuery[SKIP_RETRIEVED_EVENTS]`. Not exported from the package. */
+export const SKIP_RETRIEVED_EVENTS: unique symbol = Symbol("bunyad.orm.skipRetrievedEvents");
+
 export class ModelQuery<
   T extends Model = Model,
   TResult extends "model" | "row" = "model",
@@ -483,6 +486,12 @@ export class ModelQuery<
     } else if (Array.isArray(options.withoutGlobalScopes)) {
       this.#withoutGlobalScopes = new Set(options.withoutGlobalScopes);
     }
+  }
+
+  /** Internal: hydrate results without firing `retrieved` (post-create re-read). */
+  [SKIP_RETRIEVED_EVENTS](): this {
+    this.#hasRetrievedListeners = false;
+    return this;
   }
 
   /** Query builder bound to this query's connection (or the model default). */

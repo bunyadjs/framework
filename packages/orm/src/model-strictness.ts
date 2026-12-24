@@ -6,28 +6,24 @@
  * @see Model::withoutTouching
  */
 
-/** Depth of active eager-load work — `related()` must not trip lazy-load prevention. */
-let eagerLoadDepth = 0;
+import { currentOrmGuards, runWithOrmGuards } from "./guard-context.ts";
 
-export function enterEagerLoad(): void {
-  eagerLoadDepth += 1;
-}
-
-export function leaveEagerLoad(): void {
-  eagerLoadDepth = Math.max(0, eagerLoadDepth - 1);
+/**
+ * Run eager-load work so `related()` inside it does not trip lazy-load prevention.
+ * Scoped to this call chain: lazy loads in concurrent requests are still reported.
+ */
+export function withEagerLoad<T>(callback: () => T): T {
+  if (currentOrmGuards().insideEagerLoad) return callback();
+  return runWithOrmGuards({ insideEagerLoad: true }, callback);
 }
 
 export function isInsideEagerLoad(): boolean {
-  return eagerLoadDepth > 0;
+  return currentOrmGuards().insideEagerLoad;
 }
 
 let preventsLazyLoading = false;
 let preventsSilentlyDiscardingAttributes = false;
 let preventsAccessingMissingAttributes = false;
-
-/** Classes currently ignoring touch (empty set = ignore all when flag set). */
-let ignoringTouch = false;
-let ignoringTouchModels: Set<object> | null = null;
 
 export class LazyLoadingViolationException extends Error {
   constructor(model: string, relation: string) {
@@ -89,16 +85,14 @@ export function resetModelStrictnessForTests(): void {
   preventsLazyLoading = false;
   preventsSilentlyDiscardingAttributes = false;
   preventsAccessingMissingAttributes = false;
-  eagerLoadDepth = 0;
-  ignoringTouch = false;
-  ignoringTouchModels = null;
 }
 
 export function isIgnoringTouch(modelClass?: object): boolean {
-  if (!ignoringTouch) return false;
-  if (!ignoringTouchModels || ignoringTouchModels.size === 0) return true;
+  const ignoring = currentOrmGuards().ignoringTouch;
+  if (!ignoring) return false;
+  if (!ignoring.models || ignoring.models.size === 0) return true;
   if (!modelClass) return true;
-  return ignoringTouchModels.has(modelClass);
+  return ignoring.models.has(modelClass);
 }
 
 /**
@@ -121,15 +115,14 @@ export async function withoutTouching<T>(
     cb = callback;
   }
 
-  const prevIgnoring = ignoringTouch;
-  const prevModels = ignoringTouchModels;
-  ignoringTouch = true;
-  ignoringTouchModels =
-    models && models.length > 0 ? new Set(models) : null;
-  try {
-    return await cb();
-  } finally {
-    ignoringTouch = prevIgnoring;
-    ignoringTouchModels = prevModels;
-  }
+  // Scoped to this callback's async call chain, so overlapping calls can't
+  // restore each other's state and concurrent requests still touch.
+  return await runWithOrmGuards(
+    {
+      ignoringTouch: {
+        models: models && models.length > 0 ? new Set(models) : null,
+      },
+    },
+    async () => await cb(),
+  );
 }

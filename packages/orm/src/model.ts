@@ -93,7 +93,7 @@ import {
   eagerLoadModels,
   type EagerAggregateSpec,
 } from "./eager.ts";
-import { ModelQuery, MODEL_QUERY_TARGET } from "./model-query.ts";
+import { ModelQuery, MODEL_QUERY_TARGET, SKIP_RETRIEVED_EVENTS } from "./model-query.ts";
 import {
   LazyLoadingViolationException,
   MassAssignmentException,
@@ -2821,7 +2821,14 @@ export class Model {
         | string
         | number;
       // Re-hydrate get-casts from storage (same end state as insert + find).
-      const fresh = this.withoutEvents(() => this.find(id));
+      // Skip only `retrieved` for this read; muting every event here would also
+      // mute other saves of this model that run while the read awaits.
+      const fresh = hasModelEventListeners(this, "retrieved")
+        ? (this.newQuery() as ModelQuery<any>)
+            [SKIP_RETRIEVED_EVENTS]()
+            .where(this.primaryKey, id)
+            .first()
+        : this.find(id);
       const use = (found: InstanceType<T> | null) => {
         if (found) {
           (found as Model).#wasRecentlyCreated = true;
