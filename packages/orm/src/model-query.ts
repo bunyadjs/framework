@@ -1,6 +1,7 @@
 /**
  * Fluent query builder returned by Model.query() / newQuery().
  */
+import { modelUsesTimestamps } from "./model-strictness.ts";
 import type { Connection, DateInput, QueryBuilder } from "@bunyad/database";
 import {
   DatabaseManager as Db,
@@ -4266,7 +4267,7 @@ export class ModelQuery<
     if (rows.length === 0) return true;
 
     let finalRows = rows;
-    if (this.model.timestamps !== false) {
+    if (modelUsesTimestamps(this.model)) {
       const now = nowForConnection(resolveConnection(this.#connection));
       finalRows = rows.map((row) => ({
         created_at: now,
@@ -4293,7 +4294,7 @@ export class ModelQuery<
 
     let finalRows = rows;
     let finalUpdate = update;
-    if (this.model.timestamps !== false) {
+    if (modelUsesTimestamps(this.model)) {
       const now = nowForConnection(resolveConnection(this.#connection));
       finalRows = rows.map((row) => ({
         created_at: now,

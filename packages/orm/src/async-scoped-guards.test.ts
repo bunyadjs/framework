@@ -9,6 +9,7 @@ import { modelEventsDisabled, resetModelEventsForTests } from "../src/model-even
 import {
   isIgnoringTouch,
   isInsideEagerLoad,
+  modelUsesTimestamps,
   withEagerLoad,
   withoutTouching,
 } from "../src/model-strictness.ts";
@@ -39,6 +40,13 @@ class AgItem extends Model {
 
 class AgA extends Model {}
 class AgB extends Model {}
+class AgChild extends AgA {}
+class AgOwnSetting extends AgA {
+  static timestamps = true;
+}
+class AgNoTimestamps extends Model {
+  static timestamps = false;
+}
 
 describe.each(drivers.map((d) => [d.name, d] as const))(
   "post-create re-read does not mute other saves (%s)",
@@ -119,6 +127,111 @@ describe.each(drivers.map((d) => [d.name, d] as const))(
     });
   },
 );
+
+describe.each(drivers.map((d) => [d.name, d] as const))(
+  "withoutTimestamps does not reach other saves (%s)",
+  (_name, driver) => {
+    const c = driver.connection;
+    class AgStamp extends Model {
+      static table = "ag_stamps";
+      static fillable = ["name"];
+      declare id: number;
+      declare name: string;
+      declare created_at: unknown;
+      declare updated_at: unknown;
+    }
+    beforeAll(async () => {
+      Model.setConnection(c);
+      const schema = schemaFor(c);
+      await schema.dropIfExists("ag_stamps");
+      await schema.create("ag_stamps", (b) => {
+        b.id();
+        b.string("name");
+        b.timestamps();
+      });
+    });
+    afterAll(async () => {
+      await schemaFor(c).dropIfExists("ag_stamps");
+    });
+
+    test("a create in a concurrent request keeps its timestamps; the callback's does not", async () => {
+      Model.setConnection(c);
+      const gate = deferred();
+      let quiet: AgStamp | null = null;
+      const running = AgStamp.withoutTimestamps(async () => {
+        await gate.promise;
+        quiet = (await AgStamp.create({ name: "quiet" })) as AgStamp;
+      });
+      const loud = (await AgStamp.create({ name: "loud" })) as AgStamp;
+      gate.resolve();
+      await running;
+      expect(AgStamp.timestamps).toBe(true);
+      expect(loud.created_at).toBeTruthy();
+      expect(loud.updated_at).toBeTruthy();
+      const quietRow = (await AgStamp.find(quiet!.id)) as AgStamp;
+      expect(quietRow.created_at ?? null).toBeNull();
+      expect(quietRow.updated_at ?? null).toBeNull();
+      // Saving an existing row inside the callback leaves updated_at alone.
+      const before = String(loud.updated_at);
+      await AgStamp.withoutTimestamps(async () => {
+        loud.name = "renamed";
+        await loud.save();
+      });
+      expect(String(loud.updated_at)).toBe(before);
+      const after = (await AgStamp.create({ name: "after" })) as AgStamp;
+      expect(after.created_at).toBeTruthy();
+    });
+  },
+);
+
+describe("withoutTimestamps is scoped to its async call chain", () => {
+  test("off inside the callback, also after awaits; on in a concurrent chain", async () => {
+    const gate = deferred();
+    const inside: boolean[] = [];
+    const running = AgA.withoutTimestamps(async () => {
+      inside.push(modelUsesTimestamps(AgA));
+      await gate.promise;
+      inside.push(modelUsesTimestamps(AgA));
+    });
+    expect(modelUsesTimestamps(AgA)).toBe(true);
+    expect(AgA.timestamps).toBe(true);
+    gate.resolve();
+    await running;
+    expect(inside).toEqual([false, false]);
+    expect(modelUsesTimestamps(AgA)).toBe(true);
+  });
+
+  test("follows the class's inherited setting, like the static property did", async () => {
+    await AgA.withoutTimestamps(async () => {
+      expect(modelUsesTimestamps(AgA)).toBe(false);
+      expect(modelUsesTimestamps(AgChild)).toBe(false);
+      // A subclass that sets its own value is not changed by its parent's call.
+      expect(modelUsesTimestamps(AgOwnSetting)).toBe(true);
+      expect(modelUsesTimestamps(AgB)).toBe(true);
+    });
+    await Model.withoutTimestamps(async () => {
+      expect(modelUsesTimestamps(AgA)).toBe(false);
+      expect(modelUsesTimestamps(AgB)).toBe(false);
+    });
+    await AgB.withoutTimestamps(async () => {
+      expect(modelUsesTimestamps(AgNoTimestamps)).toBe(false);
+    });
+    expect(modelUsesTimestamps(AgNoTimestamps)).toBe(false);
+  });
+
+  test("overlapping calls ending in either order leave timestamps on", async () => {
+    const a = deferred();
+    const b = deferred();
+    const runA = AgA.withoutTimestamps(() => a.promise);
+    const runB = AgA.withoutTimestamps(() => b.promise);
+    a.resolve();
+    await runA;
+    b.resolve();
+    await runB;
+    expect(modelUsesTimestamps(AgA)).toBe(true);
+    expect(await AgA.withoutTimestamps(() => 5)).toBe(5);
+  });
+});
 
 describe("withoutEvents is scoped to its async call chain", () => {
   test("muted inside the callback, also after awaits; not in a concurrent chain", async () => {

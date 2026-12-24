@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 /**
  * Guards that a callback turns on for its own async call chain only
- * (`withoutEvents`, `withoutTouching`, eager-load depth).
+ * (`withoutEvents`, `withoutTouching`, `withoutTimestamps`, eager-load depth).
  *
  * Kept in `AsyncLocalStorage` instead of module variables, so a guard turned on
  * while one request awaits the database does not apply to other requests that
@@ -18,6 +18,8 @@ export type OrmGuardStore = {
   readonly ignoringTouch: { readonly models: ReadonlySet<object> | null } | null;
   /** True while eager loading, so `related()` does not trip lazy-load prevention. */
   readonly insideEagerLoad: boolean;
+  /** Model classes run under `withoutTimestamps` (subclasses that inherit the setting too). */
+  readonly ignoringTimestamps: ReadonlySet<object> | null;
 };
 
 const EMPTY: OrmGuardStore = {
@@ -25,6 +27,7 @@ const EMPTY: OrmGuardStore = {
   eventsDisabled: null,
   ignoringTouch: null,
   insideEagerLoad: false,
+  ignoringTimestamps: null,
 };
 
 const storage = new AsyncLocalStorage<OrmGuardStore>();

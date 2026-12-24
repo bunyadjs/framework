@@ -87,6 +87,41 @@ export function resetModelStrictnessForTests(): void {
   preventsAccessingMissingAttributes = false;
 }
 
+/**
+ * Whether saves of this model class maintain `created_at` / `updated_at`:
+ * its `static timestamps` setting, unless `withoutTimestamps` is running on this
+ * async call chain for the class or for the ancestor it inherits the setting from.
+ */
+export function modelUsesTimestamps(modelClass: { timestamps?: boolean }): boolean {
+  const ignoring = currentOrmGuards().ignoringTimestamps;
+  if (ignoring) {
+    let current: object | null = modelClass;
+    while (current && current !== Function.prototype) {
+      if (ignoring.has(current)) return false;
+      // A class that sets its own value is not changed by an ancestor's call.
+      if (Object.hasOwn(current, "timestamps")) break;
+      current = Object.getPrototypeOf(current) as object | null;
+    }
+  }
+  return modelClass.timestamps !== false;
+}
+
+/**
+ * Run without maintaining timestamps for `modelClass` and the subclasses that inherit
+ * its setting (`Model::withoutTimestamps`). Scoped to this callback's async call chain.
+ */
+export async function withoutTimestamps<T>(
+  modelClass: object,
+  callback: () => T | Promise<T>,
+): Promise<T> {
+  const ignoring = new Set(currentOrmGuards().ignoringTimestamps ?? []);
+  ignoring.add(modelClass);
+  return await runWithOrmGuards(
+    { ignoringTimestamps: ignoring },
+    async () => await callback(),
+  );
+}
+
 export function isIgnoringTouch(modelClass?: object): boolean {
   const ignoring = currentOrmGuards().ignoringTouch;
   if (!ignoring) return false;

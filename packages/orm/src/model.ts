@@ -108,6 +108,8 @@ import {
   preventSilentlyDiscardingAttributes as setPreventSilentlyDiscardingAttributes,
   shouldBeStrict as setShouldBeStrict,
   withoutTouching as runWithoutTouching,
+  withoutTimestamps as runWithoutTimestamps,
+  modelUsesTimestamps,
 } from "./model-strictness.ts";
 
 export type { CastType, CastDefinition, EnumCast } from "./casts.ts";
@@ -214,7 +216,7 @@ const persistValueScratch: unknown[] = [];
 function cachedSyncInsertColumns(ctor: ModelClass): string[] | null {
   const fillables = ctor.fillable ?? [];
   if (fillables.length === 0) return null;
-  const usesTimestamps = ctor.timestamps !== false;
+  const usesTimestamps = modelUsesTimestamps(ctor);
   const incrementing = ctor.incrementing !== false;
   const key = ctor.primaryKey;
   let cached = syncInsertColsCache.get(ctor);
@@ -994,13 +996,9 @@ export class Model {
     this: typeof Model,
     callback: () => T | Promise<T>,
   ): Promise<T> {
-    const previous = this.timestamps;
-    this.timestamps = false;
-    try {
-      return await callback();
-    } finally {
-      this.timestamps = previous;
-    }
+    // Scoped to this callback's async call chain; `static timestamps` is not changed,
+    // so saves in concurrent requests keep their timestamps.
+    return runWithoutTimestamps(this, callback);
   }
 
   /**
@@ -3025,7 +3023,7 @@ export class Model {
     const table = ctor.table;
     const incrementing = ctor.incrementing !== false;
 
-    const usesTimestamps = ctor.timestamps !== false;
+    const usesTimestamps = modelUsesTimestamps(ctor);
     if (usesTimestamps) {
       const now = nowForConnection(conn);
       if (!exists) {
@@ -3170,7 +3168,7 @@ export class Model {
 
     if ((await fireModelEvent(this, "saving")) === false) return this;
 
-    const usesTimestamps = ctor.timestamps !== false;
+    const usesTimestamps = modelUsesTimestamps(ctor);
     const persistCtor = ctor as unknown as ModelClass;
     const table = new Db(this.getConnection()).table(ctor.table);
     // Order: saving → creating/updating → timestamps → write → created/updated → saved.
@@ -3378,7 +3376,7 @@ export class Model {
   async touch(): Promise<boolean> {
     const ctor = this.constructor as typeof Model;
     if (isIgnoringTouch(ctor)) return false;
-    if (ctor.timestamps === false) return false;
+    if (!modelUsesTimestamps(ctor)) return false;
     if (!this.#exists) return false;
     const conn = this.getConnection();
     const now = nowForConnection(conn);
@@ -3506,7 +3504,7 @@ export class Model {
     const now = nowForConnection(this.getConnection());
     row[col] = now;
     const payload: Record<string, unknown> = { [col]: now };
-    if (ctor.timestamps !== false) {
+    if (modelUsesTimestamps(ctor)) {
       row.updated_at = now;
       payload.updated_at = now;
     }
