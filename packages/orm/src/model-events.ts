@@ -1,3 +1,4 @@
+import { currentOrmGuards, runWithOrmGuards } from "./guard-context.ts";
 import type { Model } from "./model.ts";
 
 /** Model lifecycle event names. */
@@ -60,9 +61,6 @@ type ListenerEntry = {
 
 const booted = new WeakSet<ModelCtor>();
 const listeners = new WeakMap<ModelCtor, Map<ModelEventName, ListenerEntry[]>>();
-const eventsDisabled = new WeakMap<ModelCtor, number>();
-/** `Model.withoutEvents()` called on the base class: every model is muted (seeders, imports). */
-let globalEventsDisabled = 0;
 
 function listenerMap(ctor: ModelCtor): Map<ModelEventName, ListenerEntry[]> {
   let map = listeners.get(ctor);
@@ -73,9 +71,15 @@ function listenerMap(ctor: ModelCtor): Map<ModelEventName, ListenerEntry[]> {
   return map;
 }
 
-/** Whether events are currently suppressed for this model class. */
+/**
+ * Whether events are currently suppressed for this model class.
+ * Only a `withoutEvents` callback on the current async call chain mutes them.
+ */
 export function modelEventsDisabled(ctor: ModelCtor): boolean {
-  return globalEventsDisabled > 0 || (eventsDisabled.get(ctor) ?? 0) > 0;
+  const guards = currentOrmGuards();
+  return (
+    guards.allEventsDisabled || (guards.eventsDisabled?.has(ctor) ?? false)
+  );
 }
 
 /**
@@ -167,28 +171,11 @@ export function withoutModelEvents<T>(
   callback: () => T | Promise<T>,
   all = false,
 ): T | Promise<T> {
-  if (all) globalEventsDisabled++;
-  else eventsDisabled.set(ctor, (eventsDisabled.get(ctor) ?? 0) + 1);
-  const finish = () => {
-    if (all) {
-      globalEventsDisabled = Math.max(0, globalEventsDisabled - 1);
-      return;
-    }
-    const depth = (eventsDisabled.get(ctor) ?? 1) - 1;
-    if (depth <= 0) eventsDisabled.delete(ctor);
-    else eventsDisabled.set(ctor, depth);
-  };
-  try {
-    const result = callback();
-    if (result instanceof Promise) {
-      return result.finally(finish);
-    }
-    finish();
-    return result;
-  } catch (error) {
-    finish();
-    throw error;
-  }
+  // Scoped to this callback's async call chain: concurrent requests keep their events.
+  if (all) return runWithOrmGuards({ allEventsDisabled: true }, callback);
+  const muted = new Set(currentOrmGuards().eventsDisabled ?? []);
+  muted.add(ctor);
+  return runWithOrmGuards({ eventsDisabled: muted }, callback);
 }
 
 /** Register an observer instance or class (`Model::observe`). */
@@ -231,5 +218,4 @@ export function observeModel<T extends Model>(
 export function resetModelEventsForTests(ctor: ModelCtor): void {
   booted.delete(ctor);
   listeners.delete(ctor);
-  eventsDisabled.delete(ctor);
 }

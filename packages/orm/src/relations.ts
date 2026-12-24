@@ -10,7 +10,7 @@ import {
 import { Model, type ModelClass } from "./model.ts";
 import type { ModelQuery } from "./model-query.ts";
 import { hasGlobalScopes } from "./scopes.ts";
-import { isIgnoringTouch } from "./model-strictness.ts";
+import { isIgnoringTouch, modelUsesTimestamps } from "./model-strictness.ts";
 import { fireModelEvent, hasAnyModelEventListeners } from "./model-events.ts";
 
 /** Register morph type aliases (`Relation::morphMap`). */
@@ -661,7 +661,7 @@ export class HasMany<T extends Model = Model> {
   /** Bump `updated_at` on matching related rows. */
   async touch(): Promise<boolean> {
     if (isIgnoringTouch(this.related)) return false;
-    if (this.related.timestamps === false) return false;
+    if (!modelUsesTimestamps(this.related)) return false;
     const parentId = this.#parentId();
     if (parentId === undefined || parentId === null) return false;
     const now = nowForConnection(this.related.getConnection());
@@ -830,7 +830,7 @@ export class HasOne<T extends Model = Model> {
   /** Bump `updated_at` on matching related rows. */
   async touch(): Promise<boolean> {
     if (isIgnoringTouch(this.related)) return false;
-    if (this.related.timestamps === false) return false;
+    if (!modelUsesTimestamps(this.related)) return false;
     const parentKey =
       this.localKey ?? (this.parent.constructor as ModelClass).primaryKey;
     const parentId = (this.parent as unknown as Record<string, unknown>)[parentKey];
@@ -1086,7 +1086,7 @@ export class BelongsTo<T extends Model = Model> {
 
   #touchImpl(sync: boolean): boolean | Promise<boolean> {
     if (isIgnoringTouch(this.related)) return false;
-    if (this.related.timestamps === false) return false;
+    if (!modelUsesTimestamps(this.related)) return false;
     const id = (this.child as unknown as Record<string, unknown>)[
       this.foreignKey
     ];

@@ -2,6 +2,13 @@
 
 All `@bunyad/*` packages and `create-bunyad` share one version number and are released together. See [docs/STABILITY.md](docs/STABILITY.md) for what each stage promises and [docs/UPGRADING.md](docs/UPGRADING.md) for how to move between releases.
 
+## Unreleased
+
+### Fixed
+
+- **"Without…" guards no longer leak into concurrent requests.** `withoutEvents`, `withoutQueryWriteHook`, `withoutTouching` and the eager-load exemption from lazy-load prevention kept their state in process-wide variables, so while one request's callback awaited the database, every other request in the process was affected too. The most visible case: a model with casts re-reads its row after `create()`, and that re-read muted the model's events, so another request's `create()` of the same model in that moment skipped its `creating` hooks (a UUID key set there was missing and the insert failed with `null value in column "id"`; tenant and default values were silently left out). Write hooks were also skipped for other requests' query-builder writes, and two overlapping `withoutTouching` calls could leave touching off until restart. Each guard now applies only to the async call chain that turned it on, and the post-create re-read skips only its own `retrieved` event. Nothing changes for code that calls these guards.
+- **`withoutTimestamps` no longer turns timestamps off for other requests.** It set the model class's `static timestamps` to `false` while its callback ran, so rows that other requests saved meanwhile got no `created_at` / `updated_at`. It now applies only to the async call chain of its callback and leaves `static timestamps` unchanged; calling it on `Model` still covers every model that inherits the setting.
+
 ## 0.2.0-beta.11
 
 Published under the `beta` npm tag. One ORM fix. Existing code does not need changes.
