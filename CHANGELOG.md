@@ -2,6 +2,12 @@
 
 All `@bunyad/*` packages and `create-bunyad` share one version number and are released together. See [docs/STABILITY.md](docs/STABILITY.md) for what each stage promises and [docs/UPGRADING.md](docs/UPGRADING.md) for how to move between releases.
 
+## Unreleased
+
+### Fixed
+
+- **Two classes with the same name no longer share a container entry.** Bindings were stored under the class name, so with two classes called `Report`, asking for one could return the other. Each class now has its own entry. Looking up by name (`make("Report")`) still works and finds the first class bound under that name. An app that relied on one class replacing another only because the names matched must now bind it explicitly.
+
 ## 0.2.0-beta.12
 
 Published under the `beta` npm tag. Queue, ORM and starter-kit fixes. Existing code does not need changes, and `jobs` tables built from the old docs keep working.
