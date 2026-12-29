@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Connection } from "./connection.ts";
 
 export type QueryWriteOp = "insert" | "update" | "delete";
@@ -21,7 +22,11 @@ export type QueryInsertHook = (
 ) => void | Promise<void>;
 
 let hook: QueryWriteHook | null = null;
-let skipDepth = 0;
+/**
+ * Set inside a {@link withoutQueryWriteHook} callback, for its async call chain only,
+ * so writes in concurrent requests still reach the hook.
+ */
+const skipping = new AsyncLocalStorage<true>();
 
 /** Register a listener for query-builder insert/update/delete. */
 export function setQueryWriteHook(next: QueryWriteHook | null): void {
@@ -44,34 +49,21 @@ export function setQueryInsertHook(next: QueryInsertHook | null): void {
 export function withoutQueryWriteHook<T>(
   callback: () => T | Promise<T>,
 ): T | Promise<T> {
-  if (!hook) return callback();
-  skipDepth += 1;
-  try {
-    const result = callback();
-    if (result instanceof Promise) {
-      return result.finally(() => {
-        skipDepth -= 1;
-      });
-    }
-    skipDepth -= 1;
-    return result;
-  } catch (error) {
-    skipDepth -= 1;
-    throw error;
-  }
+  if (!hook || skipping.getStore()) return callback();
+  return skipping.run(true, callback);
 }
 
 /** @deprecated Use {@link withoutQueryWriteHook}. */
 export const withoutQueryInsertHook = withoutQueryWriteHook;
 
 export function shouldPreviewQueryWrite(): boolean {
-  return hook != null && skipDepth === 0;
+  return hook != null && skipping.getStore() !== true;
 }
 
 export function fireQueryWriteHook(
   event: QueryWriteEvent,
 ): void | Promise<void> {
-  if (!hook || skipDepth > 0) return;
+  if (!hook || skipping.getStore()) return;
   return hook(event);
 }
 
