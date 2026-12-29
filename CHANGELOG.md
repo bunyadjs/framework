@@ -2,6 +2,12 @@
 
 All `@bunyad/*` packages and `create-bunyad` share one version number and are released together. See [docs/STABILITY.md](docs/STABILITY.md) for what each stage promises and [docs/UPGRADING.md](docs/UPGRADING.md) for how to move between releases.
 
+## Unreleased
+
+### Fixed
+
+- **Compiled apps bind models for controllers in route folders.** `bunyad compile` looked for model types only in controllers under `Http/Controllers`, so a controller such as `routes/orders/[order]/ShowOrderController.ts` got its model in `bunyad dev` but `undefined` in `bunyad start`. The compiler now reads route-folder controllers too. Run `bunyad compile` again to pick it up.
+
 ## 0.2.0-beta.12
 
 Published under the `beta` npm tag. Queue, ORM and starter-kit fixes. Existing code does not need changes, and `jobs` tables built from the old docs keep working.
