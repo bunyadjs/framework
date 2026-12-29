@@ -4,10 +4,22 @@ All `@bunyad/*` packages and `create-bunyad` share one version number and are re
 
 ## Unreleased
 
+Queue, ORM and starter-kit fixes. Existing code does not need changes, and `jobs` tables built from the old docs keep working.
+
 ### Fixed
 
+- **`queue:work` runs jobs the web server dispatched.** A worker only knew the job classes it had dispatched itself, so with the `database` or `redis` driver every job sent from a request failed with `No handler registered for job [X]`. Workers now register every `Job` class exported from `app/Jobs` at boot, rebuild each job as an instance of its class before `handle()` runs, and `Queue.registerJob(JobClass)` covers job classes kept elsewhere. A job with no known class goes to failed jobs with a hint, ready for `queue:retry`.
+- **The database queue no longer loses or doubles jobs.** `pop` deleted the row before the job ran, so a worker stopped by a deploy, a crash or a kill lost its job, and two workers could take the same row. A job is now reserved with a conditional update, so only one worker gets it, and its row is removed once the job has run, failed for good or been queued for a retry. A reservation older than `retryAfter` (new connection option, default 90 seconds) is taken again, and each interrupted run counts toward `tries`. The `redis` driver keeps popped jobs in a reserved set the same way.
+- **A timed-out job is told to stop.** The timeout marked the job failed but its code kept running, beside its own retry. The worker now aborts `this.signal` (also passed to plain handlers), and when the job is still running a second later, `queue:work` exits with code 1 so a process supervisor starts a clean worker.
+- **Job names survive bundlers.** The stored name came from `constructor.name`, which minifiers rename. A static `jobName` on a job class now sets the name it is stored and found under; `getName()` returns it.
+- **`queue:work --queue=name` and the other `--option=value` forms are read.** Only `--queue name` worked, so the documented form silently worked the default queue.
+- **New apps get a full `.gitignore`.** npm leaves files named `.gitignore` out of packages, so apps scaffolded from the published CLI had none, and the kits' own file listed only `.bunyad/entry.tsx`. Every kit now ignores `.env`, `node_modules/`, local SQLite databases, `storage/` runtime files and build output, and the CLI ships the file as `_gitignore` and renames it when it creates an app.
 - **"Without…" guards no longer leak into concurrent requests.** `withoutEvents`, `withoutQueryWriteHook`, `withoutTouching` and the eager-load exemption from lazy-load prevention kept their state in process-wide variables, so while one request's callback awaited the database, every other request in the process was affected too. The most visible case: a model with casts re-reads its row after `create()`, and that re-read muted the model's events, so another request's `create()` of the same model in that moment skipped its `creating` hooks (a UUID key set there was missing and the insert failed with `null value in column "id"`; tenant and default values were silently left out). Write hooks were also skipped for other requests' query-builder writes, and two overlapping `withoutTouching` calls could leave touching off until restart. Each guard now applies only to the async call chain that turned it on, and the post-create re-read skips only its own `retrieved` event. Nothing changes for code that calls these guards.
 - **`withoutTimestamps` no longer turns timestamps off for other requests.** It set the model class's `static timestamps` to `false` while its callback ran, so rows that other requests saved meanwhile got no `created_at` / `updated_at`. It now applies only to the async call chain of its callback and leaves `static timestamps` unchanged; calling it on `Model` still covers every model that inherits the setting.
+
+### Added
+
+- **`bunyad queue:table`** writes one migration for the `jobs`, `failed_jobs` and `job_batches` tables. `queue:work` names the command when the `jobs` table is missing.
 
 ## 0.2.0-beta.11
 

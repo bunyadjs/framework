@@ -1,4 +1,4 @@
-export { Job, type ShouldQueue } from "./job.ts";
+export { Job, jobNameOf, type JobClass, type ShouldQueue } from "./job.ts";
 export { MemoryQueueDriver } from "./memory-driver.ts";
 export { SyncQueueDriver } from "./sync-driver.ts";
 export {
@@ -21,6 +21,7 @@ export {
   setQueue,
   getQueue,
   dispatch,
+  JobTimeoutError,
   type JobHandler,
   type QueueManagerOptions,
   type QueueConnectionName,

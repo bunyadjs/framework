@@ -1,4 +1,4 @@
-import { mkdir, writeFile, access } from "node:fs/promises";
+import { mkdir, readdir, writeFile, access } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { structureOf } from "./structure.ts";
@@ -166,6 +166,58 @@ async function registerInLegacyProviders(providersPath: string, className: strin
   await writeFile(providersPath, source);
   return true;
 }
+
+/** `2026_12_24_153000`: the prefix that orders migrations. */
+function migrationStamp(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}_${pad(now.getMonth() + 1)}_${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+}
+
+/** The tables `@bunyad/queue`'s database driver, failed-job store and batches use. */
+const QUEUE_TABLES_MIGRATION = `import type { Schema } from "@bunyad/database";
+
+export async function up(schema: Schema): Promise<void> {
+  // Waiting and running jobs (QUEUE_CONNECTION=database).
+  await schema.create("jobs", (table) => {
+    table.id();
+    table.string("queue").index();
+    table.longText("payload");
+    table.integer("attempts").default(0);
+    table.integer("reserved_at").nullable();
+    table.integer("available_at");
+    table.integer("created_at");
+  });
+
+  // Jobs that used up their tries (bunyad queue:failed, queue:retry).
+  await schema.create("failed_jobs", (table) => {
+    table.id();
+    table.string("uuid").unique();
+    table.string("queue");
+    table.longText("payload");
+    table.longText("exception");
+    table.integer("failed_at");
+  });
+
+  // Progress of Bus.batch() groups.
+  await schema.create("job_batches", (table) => {
+    table.string("id").primary();
+    table.string("name");
+    table.integer("total_jobs");
+    table.integer("pending_jobs");
+    table.integer("failed_jobs");
+    table.longText("failed_job_ids");
+    table.integer("cancelled_at").nullable();
+    table.integer("created_at");
+    table.integer("finished_at").nullable();
+  });
+}
+
+export async function down(schema: Schema): Promise<void> {
+  await schema.dropIfExists("job_batches");
+  await schema.dropIfExists("failed_jobs");
+  await schema.dropIfExists("jobs");
+}
+`;
 
 export const makeCommands: Record<
   string,
@@ -657,6 +709,20 @@ export async function down(schema: Schema): Promise<void> {
 
     const file = await writeStub(path, body, force);
     console.log(`Migration created: ${file}`);
+  },
+
+  /** Write the migration for the database queue's tables. */
+  async "queue:table"(args) {
+    const { force } = parseFlags(args);
+    const dir = resolve(projectRoot(), "database/migrations");
+    const existing = (await exists(dir)) ? (await readdir(dir)).find((f) => /_create_jobs_table\.ts$/.test(f)) : undefined;
+    if (existing && !force) {
+      console.log(`The queue tables already have a migration: database/migrations/${existing}`);
+      return;
+    }
+    const file = await writeStub(join("database/migrations", `${migrationStamp()}_create_jobs_table.ts`), QUEUE_TABLES_MIGRATION, force);
+    console.log(`Migration created: ${file}`);
+    console.log("Run `bunyad migrate` to create the jobs, failed_jobs and job_batches tables.");
   },
 
   async "make:seeder"(args) {

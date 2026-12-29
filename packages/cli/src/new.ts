@@ -1,6 +1,6 @@
-import { cp, readdir, rm } from "node:fs/promises";
+import { cp, readdir, rename, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { basename, relative, resolve, sep } from "node:path";
+import { basename, dirname, relative, resolve, sep } from "node:path";
 import { writeAppKey } from "./key.ts";
 import { confirm, intro, outro, select, text } from "./prompts.ts";
 import { appNameProblem, unsupportedRuntimeMessage } from "./runtime.ts";
@@ -85,6 +85,20 @@ const STARTER_KITS: Record<string, string> = {
   svelte: "Svelte — Inertia with Svelte 5",
   api: "API — JSON with bearer tokens, no pages",
 };
+
+/**
+ * The name a template's `.gitignore` is published under: npm drops every file
+ * called `.gitignore` from a package, so the bundled kits rename it.
+ */
+export const GITIGNORE_PLACEHOLDER = "_gitignore";
+
+/** Rename the bundled kits' `_gitignore` files back to `.gitignore`. */
+export async function restoreGitignores(target: string): Promise<void> {
+  for (const path of new Bun.Glob(`**/${GITIGNORE_PLACEHOLDER}`).scanSync({ cwd: target, dot: true })) {
+    const from = resolve(target, path);
+    await rename(from, resolve(dirname(from), ".gitignore"));
+  }
+}
 
 /** Left in a template by running it; never copied into a new app. */
 export function isRuntimeArtifact(path: string): boolean {
@@ -225,6 +239,7 @@ export async function newProject(rawArgs: string[]): Promise<void> {
     if (structure === "classic") await applyClassic(target, overlay);
     await Bun.write(resolve(target, "bunyad.json"), `${JSON.stringify({ structure }, null, 2)}\n`);
   }
+  await restoreGitignores(target);
   const appName = targetArg
     .split(/[/\\]/)
     .pop()!

@@ -841,8 +841,27 @@ test("RedisQueueDriver push/pop with delayed promotion", async () => {
     async zcard(key: string) {
       return zsets.get(key)?.length ?? 0;
     },
+    // The driver's pop script and run counter, done the way Redis would.
+    async send(command: string, args: string[]) {
+      if (command === "EVAL") {
+        const [, , listKey, reservedKey, expiredAt, now] = args as [string, string, string, string, string, string];
+        const reserved = zsets.get(reservedKey) ?? [];
+        for (const entry of reserved.filter((e) => e.score <= Number(expiredAt))) {
+          await client.zrem(reservedKey, entry.member);
+          lists.set(listKey, [...(lists.get(listKey) ?? []), entry.member]);
+        }
+        const raw = await client.rpop(listKey);
+        if (raw === undefined) return null;
+        await client.zadd(reservedKey, Number(now), raw);
+        return raw;
+      }
+      if (command === "HINCRBY") return (runs[args[1]!] = (runs[args[1]!] ?? 0) + Number(args[2]));
+      if (command === "HDEL") delete runs[args[1]!];
+      return null;
+    },
     close() {},
   };
+  const runs: Record<string, number> = {};
   const driver = new RedisQueueDriver({ client: client as never });
   const now = Math.floor(Date.now() / 1000);
   await driver.push("default", {

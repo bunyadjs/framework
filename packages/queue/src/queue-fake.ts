@@ -1,4 +1,4 @@
-import type { Job } from "./job.ts";
+import { jobNameOf, type Job, type JobClass } from "./job.ts";
 import {
   getQueue,
   QueueManager,
@@ -87,7 +87,7 @@ export class QueueFake extends QueueManager {
 
   pushed(name?: string | (new (...args: never[]) => Job)): PushedJob[] {
     if (!name) return [...this.#pushed];
-    const label = typeof name === "string" ? name : name.name;
+    const label = typeof name === "string" ? name : jobNameOf(name as JobClass);
     return this.#pushed.filter((j) => j.name === label);
   }
 
@@ -98,14 +98,14 @@ export class QueueFake extends QueueManager {
     const matches = this.pushed(name);
     const found = predicate ? matches.some(predicate) : matches.length > 0;
     if (!found) {
-      const label = typeof name === "string" ? name : name.name;
+      const label = typeof name === "string" ? name : jobNameOf(name as JobClass);
       throw new Error(`Expected job [${label}] to be pushed.`);
     }
   }
 
   assertNotPushed(name: string | (new (...args: never[]) => Job)): void {
     if (this.pushed(name).length > 0) {
-      const label = typeof name === "string" ? name : name.name;
+      const label = typeof name === "string" ? name : jobNameOf(name as JobClass);
       throw new Error(`Unexpected job [${label}] was pushed.`);
     }
   }
@@ -116,7 +116,7 @@ export class QueueFake extends QueueManager {
   ): void {
     const count = this.pushed(name).length;
     if (count !== times) {
-      const label = typeof name === "string" ? name : name.name;
+      const label = typeof name === "string" ? name : jobNameOf(name as JobClass);
       throw new Error(
         `Expected job [${label}] to be pushed ${times} time(s), got ${count}.`,
       );
@@ -315,6 +315,11 @@ export const Queue = {
 
   later(delay: number, job: Job): Promise<string> {
     return queue().later(delay, job);
+  },
+
+  /** Let this process run a job class it never dispatched (see `QueueManager.registerJob`). */
+  registerJob(Class: JobClass): QueueManager {
+    return queue().registerJob(Class);
   },
 
   size(queueName = "default"): Promise<number> {

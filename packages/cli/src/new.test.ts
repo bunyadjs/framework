@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
-import { resolve } from "node:path";
-import { applyDatabase, listTemplates, newProject } from "./new.ts";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, resolve } from "node:path";
+import { applyDatabase, GITIGNORE_PLACEHOLDER, listTemplates, newProject, restoreGitignores } from "./new.ts";
 import { Prompt, restore, setPromptOutput } from "./prompts.ts";
 
 test("listTemplates includes every starter kit and saas", async () => {
@@ -242,3 +243,52 @@ test("the prompt asks for the structure with a description of each, and an unkno
     await rm(parent, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("every kit's app ignores its secrets, dependencies, databases and runtime files", async () => {
+  // Outside the repo, so only the app's own .gitignore applies.
+  const parent = await mkdtemp(resolve(tmpdir(), "bunyad-gitignore-"));
+  const cwd = process.cwd();
+  process.chdir(parent);
+  try {
+    for (const kit of ["api", "live", "react", "saas", "svelte", "views", "vue"]) {
+      await newProject(["--kit=" + kit, "--dir=" + kit]);
+      const app = resolve(parent, kit);
+      expect(existsSync(resolve(app, ".gitignore"))).toBe(true);
+      Bun.spawnSync(["git", "init", "-q"], { cwd: app });
+      const paths = [".env", ".env.local", "node_modules/x", "database/database.sqlite", "storage/logs/app.log", ".build/routes.json"];
+      const check = Bun.spawnSync(["git", "check-ignore", ...paths], { cwd: app });
+      expect(check.stdout.toString().trim().split("\n")).toEqual(paths);
+      const kept = Bun.spawnSync(["git", "check-ignore", ".env.example", "package.json"], { cwd: app });
+      expect(kept.stdout.toString().trim()).toBe("");
+    }
+  } finally {
+    process.chdir(cwd);
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test("restoreGitignores renames the published _gitignore back to .gitignore", async () => {
+  const app = await mkdtemp(resolve(tmpdir(), "bunyad-restore-"));
+  try {
+    await mkdir(resolve(app, "storage/framework"), { recursive: true });
+    await Bun.write(resolve(app, "_gitignore"), ".env\n");
+    await Bun.write(resolve(app, "storage/framework/_gitignore"), "*\n");
+    await restoreGitignores(app);
+    expect(await Bun.file(resolve(app, ".gitignore")).text()).toBe(".env\n");
+    expect(existsSync(resolve(app, "storage/framework/.gitignore"))).toBe(true);
+    expect(existsSync(resolve(app, "_gitignore"))).toBe(false);
+  } finally {
+    await rm(app, { recursive: true, force: true });
+  }
+});
+
+test("the bundled kits carry no file npm would leave out", () => {
+  const cliDir = resolve(import.meta.dir, "..");
+  const bundle = Bun.spawnSync(["bun", "scripts/bundle-templates.ts"], { cwd: cliDir });
+  expect(bundle.exitCode).toBe(0);
+  const templates = resolve(cliDir, "templates");
+  const files = [...new Bun.Glob("**/*gitignore").scanSync({ cwd: templates, dot: true })];
+  expect(files.filter((file) => basename(file) === ".gitignore")).toEqual([]);
+  expect(files).toContain(`react/${GITIGNORE_PLACEHOLDER}`);
+  expect(files).toContain(`api/${GITIGNORE_PLACEHOLDER}`);
+});

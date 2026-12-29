@@ -1,4 +1,4 @@
-import type { Job } from "./job.ts";
+import { jobNameOf, type Job } from "./job.ts";
 import { cache } from "@bunyad/cache";
 
 const PREFIX = "bunyad-unique-job:";
@@ -34,7 +34,7 @@ export function jobUniqueUntilProcessing(job: Job): boolean {
 }
 
 export function uniqueJobCacheKey(job: Job & ShouldBeUnique): string {
-  return `${PREFIX}${job.constructor.name}:${job.uniqueId()}`;
+  return `${PREFIX}${jobNameOf(job)}:${job.uniqueId()}`;
 }
 
 /** Acquire unique lock; returns false when a duplicate should not be dispatched. */

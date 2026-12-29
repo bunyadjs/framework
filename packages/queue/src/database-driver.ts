@@ -19,6 +19,13 @@ export type DatabaseQueueDriverOptions = {
   table?: string;
   /** Encrypt JSON payloads at rest (`Crypt`, requires APP_KEY). */
   encrypt?: boolean;
+  /**
+   * Seconds a popped job stays reserved before another worker may take it
+   * again (default 90). A worker that stops mid-job (deploy, crash, kill)
+   * leaves its job reserved, and it runs again once this has passed, so set
+   * it longer than your slowest job.
+   */
+  retryAfter?: number;
 };
 
 type JobRow = {
@@ -26,22 +33,49 @@ type JobRow = {
   queue: string;
   payload: string;
   attempts: number;
+  reserved_at: number | null;
 };
+
+/** Rows an UPDATE changed, from whatever result object the connection returns. */
+function changedRows(result: unknown): number {
+  if (typeof result === "number") return result;
+  if (result == null || typeof result !== "object") return 0;
+  const row = result as Record<string, unknown>;
+  for (const key of ["affectedRows", "changes", "count", "rowCount"]) {
+    if (typeof row[key] === "number") return row[key] as number;
+  }
+  return 0;
+}
+
+/** How many candidate rows `pop` tries before reporting the queue empty. */
+const POP_ATTEMPTS = 5;
 
 /**
  * Database queue driver — JSON payloads in a `jobs` table.
- * Uses `available_at` for delayed jobs.
+ *
+ * `pop` reserves a row (sets `reserved_at`, adds one to `attempts`) with a
+ * conditional UPDATE, so two workers never take the same row. The row is
+ * deleted only when the worker acknowledges the job; a reservation older than
+ * `retryAfter` is taken again.
  */
 export class DatabaseQueueDriver implements QueueDriver {
   readonly serializes = true;
   readonly #db: QueueConnection;
   readonly #table: string;
   readonly #encrypt: boolean;
+  readonly #retryAfter: number;
+  readonly #reserved = new WeakMap<JobPayload, number>();
 
   constructor(options: DatabaseQueueDriverOptions) {
     this.#db = options.connection;
     this.#table = options.table ?? "jobs";
     this.#encrypt = options.encrypt === true;
+    this.#retryAfter = Math.max(0, options.retryAfter ?? 90);
+  }
+
+  /** The table jobs are stored in. */
+  get table(): string {
+    return this.#table;
   }
 
   #encodePayload(payload: JobPayload): string {
@@ -69,25 +103,45 @@ export class DatabaseQueueDriver implements QueueDriver {
   }
 
   async pop(queue: string): Promise<JobPayload | undefined> {
-    const now = Math.floor(Date.now() / 1000);
-    const row = await this.#db.get<JobRow>(
-      `SELECT id, queue, payload, attempts FROM ${this.#table}
-       WHERE queue = ? AND reserved_at IS NULL AND available_at <= ?
-       ORDER BY id ASC LIMIT 1`,
-      [queue, now],
-    );
-    if (!row) return undefined;
+    for (let i = 0; i < POP_ATTEMPTS; i++) {
+      const now = Math.floor(Date.now() / 1000);
+      const expired = now - this.#retryAfter;
+      const row = await this.#db.get<JobRow>(
+        `SELECT id, queue, payload, attempts, reserved_at FROM ${this.#table}
+         WHERE queue = ? AND available_at <= ? AND (reserved_at IS NULL OR reserved_at <= ?)
+         ORDER BY id ASC LIMIT 1`,
+        [queue, now, expired],
+      );
+      if (!row) return undefined;
 
-    await this.#db.run(`UPDATE ${this.#table} SET reserved_at = ? WHERE id = ?`, [
-      now,
-      row.id,
-    ]);
+      // Only one worker's UPDATE matches the row as it was read; the others
+      // change nothing and try the next row.
+      const result = await this.#db.run(
+        row.reserved_at == null
+          ? `UPDATE ${this.#table} SET reserved_at = ?, attempts = attempts + 1
+             WHERE id = ? AND reserved_at IS NULL`
+          : `UPDATE ${this.#table} SET reserved_at = ?, attempts = attempts + 1
+             WHERE id = ? AND reserved_at = ?`,
+        row.reserved_at == null ? [now, row.id] : [now, row.id, row.reserved_at],
+      );
+      if (changedRows(result) !== 1) continue;
 
-    const parsed = this.#decodePayload(row.payload);
-    parsed.attempts = row.attempts;
+      const parsed = this.#decodePayload(row.payload);
+      // `attempts` counts runs started before this one, including runs whose
+      // worker stopped before finishing.
+      parsed.attempts = Number(row.attempts);
+      this.#reserved.set(parsed, row.id);
+      return parsed;
+    }
+    return undefined;
+  }
 
-    await this.#db.run(`DELETE FROM ${this.#table} WHERE id = ?`, [row.id]);
-    return parsed;
+  /** Delete the row of a popped job once the worker is done with it. */
+  async ack(_queue: string, payload: JobPayload): Promise<void> {
+    const id = this.#reserved.get(payload);
+    if (id === undefined) return;
+    this.#reserved.delete(payload);
+    await this.#db.run(`DELETE FROM ${this.#table} WHERE id = ?`, [id]);
   }
 
   async size(queue: string): Promise<number> {
@@ -95,6 +149,6 @@ export class DatabaseQueueDriver implements QueueDriver {
       `SELECT COUNT(*) as c FROM ${this.#table} WHERE queue = ? AND reserved_at IS NULL`,
       [queue],
     );
-    return row?.c ?? 0;
+    return Number(row?.c ?? 0);
   }
 }
