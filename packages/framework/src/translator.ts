@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { getScopedLocale, setScopedLocale } from "@bunyad/common";
 
 type Messages = Record<string, string>;
 
@@ -21,12 +22,13 @@ export function addTranslations(lang: string, data: unknown, namespace = ""): vo
   messages.set(lang, bag);
 }
 
+/** Switch the locale. In a request or a queued job this lasts until it ends and affects nothing else; elsewhere it changes the default. */
 export function setLocale(next: string): void {
-  locale = next;
+  if (!setScopedLocale(next)) locale = next;
 }
 
 export function getLocale(): string {
-  return locale;
+  return getScopedLocale() ?? locale;
 }
 
 export function setFallbackLocale(next: string): void {
@@ -39,13 +41,13 @@ export function clearTranslations(): void {
 }
 
 /** The message for `key` in the current locale (then the fallback locale), with `:name` replaced; the key itself when missing. */
-export function trans(key: string, replace: Record<string, unknown> = {}, lang = locale): string {
+export function trans(key: string, replace: Record<string, unknown> = {}, lang = getLocale()): string {
   const found = messages.get(lang)?.[key] ?? messages.get(fallback)?.[key] ?? key;
   return found.replace(/:(\w+)/g, (match, name: string) => (name in replace ? String(replace[name]) : match));
 }
 
 /** Every message of a locale as a flat `{ key: text }` object, to share with a frontend. `prefix` keeps only that namespace. */
-export function translations(lang = locale, prefix = ""): Messages {
+export function translations(lang = getLocale(), prefix = ""): Messages {
   const all = { ...messages.get(fallback), ...messages.get(lang) };
   if (!prefix) return all;
   return Object.fromEntries(Object.entries(all).filter(([key]) => key === prefix || key.startsWith(`${prefix}.`)));

@@ -339,7 +339,7 @@ The resolver is not asked about `APP_DOMAIN` or its subdomains, and its answers 
 
 ## Translations
 
-`lang/en.json` holds app-wide messages, and a `lang.<locale>.json` in any route folder holds that page's, with the folder's name in front of each key (`routes/(auth)/login/lang.en.json` with `{ "title": "Log in" }` is `login.title`; group, `[param]` and `_` folders add nothing). Read them with `trans("login.title")` (or `__()`, also in `.view` templates), with `:name` replaced from the second argument. `setLocale("fr")` switches the locale and `fallback_locale` in `config/app.ts` is used for missing keys. To give a frontend its messages, share them: `translations("fr", "login")` returns the flat `{ key: text }` object.
+`lang/en.json` holds app-wide messages, and a `lang.<locale>.json` in any route folder holds that page's, with the folder's name in front of each key (`routes/(auth)/login/lang.en.json` with `{ "title": "Log in" }` is `login.title`; group, `[param]` and `_` folders add nothing). Read them with `trans("login.title")` (or `__()`, also in `.view` templates), with `:name` replaced from the second argument. `setLocale("fr")` switches the locale: in a request (a middleware, for example) or a queued job only for that request or job, at boot for the whole app. The `fallback_locale` in `config/app.ts` is used for missing keys. To give a frontend its messages, share them: `translations("fr", "login")` returns the flat `{ key: text }` object.
 
 ## Typed props
 

@@ -2,6 +2,12 @@
 
 All `@bunyad/*` packages and `create-bunyad` share one version number and are released together. See [docs/STABILITY.md](docs/STABILITY.md) for what each stage promises and [docs/UPGRADING.md](docs/UPGRADING.md) for how to move between releases.
 
+## Unreleased
+
+### Fixed
+
+- **`setLocale` no longer changes the language of other requests.** The locale was one value for the whole process, so two visitors with different languages at the same time could both get the same one. A locale set in a request or a queued job, with `setLocale()` or `app.setLocale()`, now lasts until that request or job ends, and `trans()` follows both. Set outside a request, for example at boot, it still changes the default. `config("app.locale")` keeps the default and is no longer changed by `app.setLocale()` inside a request: read `getLocale()` instead.
+
 ## 0.2.0-beta.12
 
 Published under the `beta` npm tag. Queue, ORM and starter-kit fixes. Existing code does not need changes, and `jobs` tables built from the old docs keep working.

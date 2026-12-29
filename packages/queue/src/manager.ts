@@ -1,3 +1,4 @@
+import { runWithLocaleScope } from "@bunyad/common";
 import type {
   ChainedJobPayload,
   JobPayload,
@@ -641,7 +642,7 @@ export class QueueManager {
       await runWithTimeout(
         (signal) => {
           if (isJobInstance(data) && typeof data[SET_JOB_SIGNAL] === "function") data[SET_JOB_SIGNAL](signal);
-          return handler(data, signal);
+          return runWithLocaleScope(() => handler(data, signal));
         },
         timeoutSeconds,
         payload.name,
