@@ -14,7 +14,7 @@ import { hasGlobalScopes } from "./scopes.ts";
 import { eagerFetchByKeys } from "./eager-fetch.ts";
 import { Model, type ModelClass } from "./model.ts";
 import type { ModelQuery } from "./model-query.ts";
-import { enterEagerLoad, leaveEagerLoad } from "./model-strictness.ts";
+import { withEagerLoad } from "./model-strictness.ts";
 import {
   BelongsTo,
   BelongsToMany,
@@ -54,21 +54,7 @@ export function eagerLoadModels(
   const entries = coerceEagerRelations(relations);
   if (entries.length === 0 || list.length === 0) return;
 
-  enterEagerLoad();
-  let asyncWork: void | Promise<void>;
-  try {
-    asyncWork = eagerLoadModelsBody(list, entries);
-  } catch (err) {
-    leaveEagerLoad();
-    throw err;
-  }
-  if (asyncWork && typeof (asyncWork as Promise<void>).then === "function") {
-    return (asyncWork as Promise<void>).finally(() => {
-      leaveEagerLoad();
-    });
-  }
-  leaveEagerLoad();
-  return asyncWork;
+  return withEagerLoad(() => eagerLoadModelsBody(list, entries));
 }
 
 type EagerGroup = {
