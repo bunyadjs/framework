@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { CompilerPlugin, GenerateContext } from "../types.ts";
+import { classNamesPreamble } from "./class-names.ts";
 
 export type WorkersBootstrap = {
   applicationModule: string;
@@ -107,7 +108,7 @@ export function createWorkersPlugin(
 import { getQueue } from "${queueModule}";
 import { createCompiledRouter } from "./routes.ts";
 import { createApplication } from "${appImport}";
-
+${classNamesPreamble(ctx)}
 installShutdownHandlers();
 await createApplication({ router: createCompiledRouter() });
 
@@ -134,7 +135,7 @@ await getQueue().daemon({
 import { getSchedule } from "${scheduleModule}";
 import { createCompiledRouter } from "./routes.ts";
 import { createApplication } from "${appImport}";
-${
+${classNamesPreamble(ctx)}${
   consoleImport
     ? `import { registerSchedule } from "${consoleImport}";`
     : ""
@@ -164,7 +165,7 @@ import { getQueue } from "${queueModule}";
 import { getSchedule } from "${scheduleModule}";
 import { createCompiledRouter } from "./routes.ts";
 import { createApplication } from "${standaloneAppImport}";
-${
+${classNamesPreamble(ctx)}${
   standaloneConsoleImport
     ? `import { registerSchedule } from "${standaloneConsoleImport}";`
     : ""

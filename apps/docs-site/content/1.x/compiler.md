@@ -135,6 +135,22 @@ Image processing (`sharp`) is stubbed. Calling it throws. SQL Server (`mssql`) i
 bunyad compile --binary --with-sqlsrv --with-inertia-ssr
 ```
 
+## Stored class names
+
+Some class names leave the process: a queued job or mailable, the `type` of a saved notification, a broadcast event, a polymorphic type, a permission subject. A minified build renames classes, and differently each time, so those names would stop matching after the next deploy.
+
+`compile` writes the source names of the classes in `app/Jobs`, `app/Mail`, `app/Notifications`, `app/Models` and the broadcast events in `app/Events` to `.build/class-names.ts`, and every generated entry applies them before the app boots. The names are readable in the built file.
+
+Set the name yourself when a class lives in another folder, when you bundle the app without `bunyad compile`, or when you do not want the source name in the file:
+
+```ts
+export default class InvoicePaid extends Notification {
+  static storedName = "invoice.paid";
+}
+```
+
+Jobs use `static jobName` for this. A name you set is not inherited by subclasses. To add one to a class that already has saved rows, use the name those rows have.
+
 ## Programmatic API
 
 The CLI is the path you want in a deploy script. `compile` from `@bunyad/compiler` is the same pipeline, for a script that needs a custom view directory or extra route files:

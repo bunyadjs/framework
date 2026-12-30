@@ -6,9 +6,16 @@ All `@bunyad/*` packages and `create-bunyad` share one version number and are re
 
 ### Fixed
 
+- **Stored class names no longer change with each minified build.** Queued mailables, notification types, broadcast event names, permission subjects, feature scopes, polymorphic types and models inside queued jobs were saved under `Class.name`. A minified build renames classes, and differently each time, so a saved notification type or a queued job could stop matching after the next deploy. `bunyad compile` now records the source names of the classes in `app/Jobs`, `app/Mail`, `app/Notifications`, `app/Models` and the broadcast events in `app/Events`. Apps that are not minified store exactly what they stored before. Rows an earlier minified build saved under a short name are not changed.
+- **Compiled single-file apps know their job classes.** They were looked up in `app/Jobs` on disk, which a single file does not have, so its queue worker could not run them.
+- **A class without a name is refused where its name would be stored,** with an error that says what to add. An empty name used to be saved.
 - **`setLocale` no longer changes the language of other requests.** The locale was one value for the whole process, so two visitors with different languages at the same time could both get the same one. A locale set in a request or a queued job, with `setLocale()` or `app.setLocale()`, now lasts until that request or job ends, and `trans()` follows both. Set outside a request, for example at boot, it still changes the default. `config("app.locale")` keeps the default and is no longer changed by `app.setLocale()` inside a request: read `getLocale()` instead.
 - **Two classes with the same name no longer share a container entry.** Bindings were stored under the class name, so with two classes called `Report`, asking for one could return the other. Each class now has its own entry. Looking up by name (`make("Report")`) still works and finds the first class bound under that name. An app that relied on one class replacing another only because the names matched must now bind it explicitly.
 - **Compiled apps bind models for controllers in route folders.** `bunyad compile` looked for model types only in controllers under `Http/Controllers`, so a controller such as `routes/orders/[order]/ShowOrderController.ts` got its model in `bunyad dev` but `undefined` in `bunyad start`. The compiler now reads route-folder controllers too. Run `bunyad compile` again to pick it up.
+
+### Added
+
+- **`static storedName`** on mailables, notifications, broadcast events and models sets the name they are stored and sent under. Use it when you bundle the app without `bunyad compile`. It is not inherited. `classNameOf(Class)` returns the name in use.
 
 ## 0.2.0-beta.12
 

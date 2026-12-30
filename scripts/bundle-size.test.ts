@@ -40,11 +40,12 @@ async function bundle(source: string): Promise<{ bytes: number; packages: string
 
 const orm = (rel: string) => JSON.stringify(join(root, "packages/orm/src", rel));
 
-test("a one-model app bundles only the ORM, database and common packages", async () => {
+// `contracts` holds the class naming helper (under 1 KB) that decides stored polymorphic types.
+test("a one-model app bundles only the ORM, database, common and contracts packages", async () => {
   const { packages } = await bundle(
     `import { Model } from ${orm("index.ts")};\nclass User extends Model { static table = "users"; }\nconsole.log(User.table);\n`,
   );
-  expect(packages).toEqual(["@bunyad/common", "@bunyad/database", "@bunyad/orm"]);
+  expect(packages).toEqual(["@bunyad/common", "@bunyad/contracts", "@bunyad/database", "@bunyad/orm"]);
 });
 
 test("the ORM bundle stays within its size budget", async () => {

@@ -100,7 +100,7 @@ export default class OrderShipped extends ShouldBroadcast {
 }
 ```
 
-`broadcastAs` defaults to the class name. `broadcastWith` defaults to the instance's own enumerable fields. `broadcastWhen` returning `false` skips the send. `broadcastConnection` returning a string name uses that driver for this event; `null` uses the default.
+`broadcastAs` defaults to the class name, or to `static storedName` when the event sets one. `broadcastWith` defaults to the instance's own enumerable fields. `broadcastWhen` returning `false` skips the send. `broadcastConnection` returning a string name uses that driver for this event; `null` uses the default.
 
 `ShouldBroadcastNow` is the same type with a name that marks the event as immediate. Today both `Broadcast.event` and `Broadcast.queue` send at once.
 

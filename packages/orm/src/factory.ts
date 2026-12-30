@@ -1,3 +1,4 @@
+import { classNameOf } from "@bunyad/contracts";
 import type { Model, ModelClass } from "./model.ts";
 
 export type FactoryAttributes = Record<string, unknown>;
@@ -11,6 +12,10 @@ export type FactoryState =
 export type FactorySequenceState =
   | FactoryAttributes
   | ((sequence: number) => FactoryAttributes);
+
+function lowerFirst(name: string): string {
+  return name.charAt(0).toLowerCase() + name.slice(1);
+}
 
 type HasRelationSpec = {
   factory: Factory<any>;
@@ -303,7 +308,7 @@ export abstract class Factory<T extends Model = Model> {
    * the parent class (a `Team` parent looks for `team()`), else `team_id`.
    */
   #belongsToKey(Parent: ModelClass, relationship?: string): string {
-    const camel = relationship ?? Parent.name.charAt(0).toLowerCase() + Parent.name.slice(1);
+    const camel = relationship ?? lowerFirst(classNameOf(Parent));
     try {
       const rel = new (this.model())().related(camel) as unknown as {
         getForeignKeyName?: () => string;

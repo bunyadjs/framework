@@ -240,7 +240,7 @@ export async function up(schema: Schema): Promise<void> {
 }
 ```
 
-Implement `toDatabase` (or `toArray`). The notifiable must have an `id`. The stored `type` is the notification class name. `notifiableType` comes from `notificationType` or the constructor name.
+Implement `toDatabase` (or `toArray`). The notifiable must have an `id`. The stored `type` is the notification class name, or its `static storedName` when set (see [Stored class names](/docs/1.x/compiler#stored-class-names)). `notifiableType` comes from `notificationType` or the class name.
 
 Read the inbox:
 

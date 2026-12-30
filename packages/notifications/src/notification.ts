@@ -41,6 +41,9 @@ type SentPredicate = (
  * Multi-channel notification (`via` + `toMail` / `toArray` / …).
  */
 export abstract class Notification {
+  /** The name stored as `type` and used to find the class again (defaults to the class name). */
+  declare static storedName?: string;
+
   /**
    * When true, `notify()` pushes a queue job instead of sending inline.
    * Requires `NotificationSender({ queue })`.

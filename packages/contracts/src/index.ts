@@ -11,3 +11,10 @@ export type {
 export type { MailMessage, Mailer, MailAttachment } from "./mail.ts";
 export type { Next, RequestContract, ResponseFactory, Responsable } from "./http.ts";
 export { isResponsable } from "./http.ts";
+export {
+  classNameOf,
+  findClassName,
+  stampClassName,
+  onClassNameStamped,
+  type NamedClass,
+} from "./class-name.ts";

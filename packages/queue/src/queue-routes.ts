@@ -1,3 +1,4 @@
+import { findClassName } from "@bunyad/contracts";
 import type { Job } from "./job.ts";
 
 export type QueueRouteTarget = {
@@ -123,11 +124,10 @@ function classKeysFor(queueable: object): RouteKey[] {
     if (key == null || seen.has(key)) return;
     seen.add(key);
     keys.push(key);
-    if (typeof key === "function" && key.name) {
-      if (!seen.has(key.name)) {
-        seen.add(key.name);
-        keys.push(key.name);
-      }
+    const name = findClassName(key);
+    if (name !== undefined && !seen.has(name)) {
+      seen.add(name);
+      keys.push(name);
     }
   };
 

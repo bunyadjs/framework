@@ -1,15 +1,19 @@
+import { classNameOf } from "@bunyad/contracts";
 import { Event } from "@bunyad/events";
 
 /**
  * Marker for events that should be broadcast when dispatched via `broadcast()`.
  */
 export abstract class ShouldBroadcast extends Event {
+  /** The default event name (defaults to the class name). */
+  declare static storedName?: string;
+
   /** Channel name(s) — `private-user.1`, `orders`, etc. */
   abstract broadcastOn(): string | string[];
 
-  /** Event name clients listen for (defaults to class name). */
+  /** Event name clients listen for (defaults to `storedName`, then the class name). */
   broadcastAs(): string {
-    return this.constructor.name;
+    return classNameOf(this.constructor);
   }
 
   /** Payload sent to clients. */

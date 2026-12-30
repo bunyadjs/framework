@@ -1,5 +1,5 @@
 import type { Model, ModelClass, ModelQuery } from "./model.ts";
-import { morphMap } from "./model.ts";
+import { morphMapSelf } from "./model.ts";
 import type { Factory } from "./factory.ts";
 
 const HAS_UUIDS = Symbol.for("bunyad.orm.hasUuids");
@@ -93,7 +93,7 @@ export function HasUuids(): ClassDecorator {
     ctor.keyType = "string";
     ctor.newUniqueId = () => uuid7();
     ctor.uniqueIds = () => [ctor.primaryKey];
-    morphMap({ [ctor.name]: ctor as unknown as ModelClass });
+    morphMapSelf(ctor as unknown as ModelClass);
     ctor.creating((model) => assignUniqueIds(model, ctor));
   };
 }
@@ -109,7 +109,7 @@ export function HasUlids(): ClassDecorator {
     ctor.keyType = "string";
     ctor.newUniqueId = () => ulid();
     ctor.uniqueIds = () => [ctor.primaryKey];
-    morphMap({ [ctor.name]: ctor as unknown as ModelClass });
+    morphMapSelf(ctor as unknown as ModelClass);
     ctor.creating((model) => assignUniqueIds(model, ctor));
   };
 }

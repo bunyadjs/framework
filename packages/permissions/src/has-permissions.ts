@@ -1,3 +1,4 @@
+import { classNameOf } from "@bunyad/contracts";
 import { type Permissions, type GrantOptions, type SyncResult, getPermissions, subjectOf } from "./manager.ts";
 import type { Subject } from "./types.ts";
 
@@ -33,8 +34,8 @@ export type HasPermissionsOptions = {
 function methods(type: string | undefined, get: () => Permissions): PermissionMethods {
   return {
     permissionSubject() {
-      const self = this as unknown as { id: string | number; constructor: { name: string } };
-      const subject: Subject = { type: type ?? self.constructor.name.toLowerCase(), id: self.id };
+      const self = this as unknown as { id: string | number; constructor: Function };
+      const subject: Subject = { type: type ?? classNameOf(self.constructor).toLowerCase(), id: self.id };
       return withAccess(subject, self, get);
     },
     can(permission, scope) {
