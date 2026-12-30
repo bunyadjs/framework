@@ -62,7 +62,8 @@ type ContextualGive =
   | { type: "concrete"; value: Concrete }
   | { type: "tagged"; tag: string };
 
-function keyOf(abstract: unknown): string {
+/** The plain name of an abstract. Two classes can share it: use `Container.#keyOf` to look one up. */
+function nameOf(abstract: unknown): string {
   if (typeof abstract === "string") return abstract;
   if (typeof abstract === "function") {
     return (abstract as Function).name || "Anonymous";
@@ -121,13 +122,6 @@ function methodParamTypes(
   return [];
 }
 
-function parseBindMethod(method: string | [Abstract, string]): string {
-  if (Array.isArray(method)) {
-    return `${keyOf(method[0])}@${method[1]}`;
-  }
-  return method;
-}
-
 /**
  * Mark a class for constructor injection metadata emission.
  * Required for automatic DI when the class has typed constructor params.
@@ -164,7 +158,32 @@ export class Container {
     (instance: unknown, container: Container) => unknown
   >();
   readonly #scopedInstances = new Set<string>();
+  /** One key per class, so two classes with the same name stay apart. */
+  #classKeys = new WeakMap<Function, string>();
+  readonly #classNames = new Map<string, number>();
   #parameterOverride: Record<string, unknown> = {};
+
+  /**
+   * The key an abstract is stored under. The first class with a name gets the plain name, so
+   * `make("Report")` finds it; another class with that name gets `Report#2`.
+   */
+  #keyOf(abstract: unknown, claim = true): string {
+    if (typeof abstract !== "function") return nameOf(abstract);
+    const known = this.#classKeys.get(abstract);
+    if (known !== undefined) return known;
+    const name = nameOf(abstract);
+    const count = (this.#classNames.get(name) ?? 0) + 1;
+    const key = count === 1 ? name : `${name}#${count}`;
+    // Only asking about a class (`bound`, `resolved`) does not take the plain name from the one that is bound.
+    if (!claim) return key;
+    this.#classNames.set(name, count);
+    this.#classKeys.set(abstract, key);
+    return key;
+  }
+
+  #methodKey(method: string | [Abstract, string]): string {
+    return Array.isArray(method) ? `${this.#keyOf(method[0])}@${method[1]}` : method;
+  }
 
   static getInstance(): Container {
     if (!Container.#instance) {
@@ -204,7 +223,7 @@ export class Container {
 
   /** Shared binding cleared when `forgetScopedInstances()` runs. */
   scoped<T>(abstract: Abstract<T>, concrete?: Concrete<T>): this {
-    this.#scopedInstances.add(this.#resolveAlias(keyOf(abstract)));
+    this.#scopedInstances.add(this.#resolveAlias(this.#keyOf(abstract)));
     return this.singleton(abstract, concrete);
   }
 
@@ -216,7 +235,7 @@ export class Container {
   }
 
   instance<T>(abstract: Abstract<T>, value: T): T {
-    const key = keyOf(abstract);
+    const key = this.#keyOf(abstract);
     const wasBound = this.bound(abstract);
     this.#instances.set(key, value);
     this.#bindings.set(key, {
@@ -231,14 +250,14 @@ export class Container {
   }
 
   alias(alias: string, abstract: Abstract): this {
-    this.#aliases.set(alias, keyOf(abstract));
+    this.#aliases.set(alias, this.#keyOf(abstract));
     return this;
   }
 
   /** Tag one or more abstracts under a label. */
   tag(abstracts: Abstract[] | Abstract, tag: string): this {
     const list = Array.isArray(abstracts) ? abstracts : [abstracts];
-    const keys = list.map(keyOf);
+    const keys = list.map((abstract) => this.#keyOf(abstract));
     const existing = this.#tags.get(tag) ?? [];
     this.#tags.set(tag, [...existing, ...keys]);
     return this;
@@ -254,7 +273,7 @@ export class Container {
    * Contextual binding: `when(Consumer).needs(Dep).give(...)`.
    */
   when(concrete: Abstract): ContextualBindingBuilder {
-    return new ContextualBindingBuilder(this, keyOf(concrete));
+    return new ContextualBindingBuilder(this, this.#keyOf(concrete), (abstract) => this.#keyOf(abstract));
   }
 
   /** Register a contextual binding (used by `when().needs().give()`). */
@@ -263,8 +282,8 @@ export class Container {
     abstract: Abstract,
     implementation: Concrete | unknown,
   ): this {
-    const whenKey = keyOf(concrete);
-    const needsKey = this.#resolveAlias(keyOf(abstract));
+    const whenKey = this.#keyOf(concrete);
+    const needsKey = this.#resolveAlias(this.#keyOf(abstract));
     if (typeof implementation === "function") {
       this.addContextual(whenKey, needsKey, {
         type: "concrete",
@@ -295,7 +314,7 @@ export class Container {
   }
 
   bound(abstract: Abstract): boolean {
-    const key = keyOf(abstract);
+    const key = this.#keyOf(abstract, false);
     if (this.#aliases.has(key)) return true;
     const resolved = this.#resolveAlias(key);
     return this.#bindings.has(resolved) || this.#instances.has(resolved);
@@ -308,12 +327,12 @@ export class Container {
 
   /** Whether the abstract has been resolved at least once. */
   resolved(abstract: Abstract): boolean {
-    const key = this.#resolveAlias(keyOf(abstract));
+    const key = this.#resolveAlias(this.#keyOf(abstract, false));
     return this.#resolved.has(key) || this.#instances.has(key);
   }
 
   isShared(abstract: Abstract): boolean {
-    const key = this.#resolveAlias(keyOf(abstract));
+    const key = this.#resolveAlias(this.#keyOf(abstract, false));
     if (this.#instances.has(key)) return true;
     return this.#bindings.get(key)?.shared === true;
   }
@@ -323,7 +342,7 @@ export class Container {
   }
 
   getAlias(abstract: Abstract): string {
-    return this.#resolveAlias(keyOf(abstract));
+    return this.#resolveAlias(this.#keyOf(abstract, false));
   }
 
   getBindings(): Record<string, { concrete: Concrete; shared: boolean }> {
@@ -339,7 +358,7 @@ export class Container {
 
   /** Remove cached instance and alias entries for an abstract. */
   dropStaleInstances(abstract: Abstract): void {
-    const key = keyOf(abstract);
+    const key = this.#keyOf(abstract);
     this.#instances.delete(key);
     this.#aliases.delete(key);
   }
@@ -373,7 +392,7 @@ export class Container {
       return this.make(concrete);
     }
     if (typeof concrete === "function" && isConstructor(concrete as Concrete)) {
-      const key = keyOf(concrete);
+      const key = this.#keyOf(concrete);
       this.#fireBeforeResolving(key, this.#parameterOverride);
       const value = this.#applyExtenders(
         key,
@@ -384,14 +403,14 @@ export class Container {
       this.#fireAfterResolving(key, value);
       return value;
     }
-    return this.#build(concrete as Concrete, keyOf(concrete)) as T;
+    return this.#build(concrete as Concrete, nameOf(concrete)) as T;
   }
 
   make<T>(
     abstract: Abstract<T>,
     parameters: Record<string, unknown> = {},
   ): T {
-    const key = this.#resolveAlias(keyOf(abstract));
+    const key = this.#resolveAlias(this.#keyOf(abstract));
     const previousOverride = this.#parameterOverride;
     this.#parameterOverride = parameters;
     const hasParameters = Object.keys(parameters).length > 0;
@@ -472,7 +491,7 @@ export class Container {
    * Callback receives `(service, container)` and returns the replacement.
    */
   extend<T>(abstract: Abstract<T>, closure: Extender<T>): this {
-    const key = this.#resolveAlias(keyOf(abstract));
+    const key = this.#resolveAlias(this.#keyOf(abstract));
     const list = this.#extenders.get(key) ?? [];
     list.push(closure as Extender);
     this.#extenders.set(key, list);
@@ -488,16 +507,16 @@ export class Container {
   }
 
   forgetExtenders(abstract: Abstract): this {
-    this.#extenders.delete(this.#resolveAlias(keyOf(abstract)));
+    this.#extenders.delete(this.#resolveAlias(this.#keyOf(abstract)));
     return this;
   }
 
   getExtenders(abstract: Abstract): Extender[] {
-    return [...(this.#extenders.get(this.#resolveAlias(keyOf(abstract))) ?? [])];
+    return [...(this.#extenders.get(this.#resolveAlias(this.#keyOf(abstract))) ?? [])];
   }
 
   forgetInstance(abstract: Abstract): this {
-    const key = this.#resolveAlias(keyOf(abstract));
+    const key = this.#resolveAlias(this.#keyOf(abstract));
     this.#instances.delete(key);
     this.#resolved.delete(key);
     return this;
@@ -530,6 +549,8 @@ export class Container {
     this.#afterResolving.clear();
     this.#methodBindings.clear();
     this.#scopedInstances.clear();
+    this.#classKeys = new WeakMap();
+    this.#classNames.clear();
     this.#globalBeforeResolving.length = 0;
     this.#globalResolving.length = 0;
     this.#globalAfterResolving.length = 0;
@@ -538,7 +559,7 @@ export class Container {
   }
 
   rebinding(abstract: Abstract, callback: ReboundCallback): unknown {
-    const key = this.#resolveAlias(keyOf(abstract));
+    const key = this.#resolveAlias(this.#keyOf(abstract));
     const list = this.#reboundCallbacks.get(key) ?? [];
     list.push(callback);
     this.#reboundCallbacks.set(key, list);
@@ -565,7 +586,7 @@ export class Container {
       this.#globalBeforeResolving.push(abstract as BeforeResolvingCallback);
       return this;
     }
-    const key = this.#resolveAlias(keyOf(abstract));
+    const key = this.#resolveAlias(this.#keyOf(abstract));
     const list = this.#beforeResolving.get(key) ?? [];
     list.push(callback!);
     this.#beforeResolving.set(key, list);
@@ -580,7 +601,7 @@ export class Container {
       this.#globalResolving.push(abstract as ResolvingCallback);
       return this;
     }
-    const key = this.#resolveAlias(keyOf(abstract));
+    const key = this.#resolveAlias(this.#keyOf(abstract));
     const list = this.#resolving.get(key) ?? [];
     list.push(callback!);
     this.#resolving.set(key, list);
@@ -595,7 +616,7 @@ export class Container {
       this.#globalAfterResolving.push(abstract as ResolvingCallback);
       return this;
     }
-    const key = this.#resolveAlias(keyOf(abstract));
+    const key = this.#resolveAlias(this.#keyOf(abstract));
     const list = this.#afterResolving.get(key) ?? [];
     list.push(callback!);
     this.#afterResolving.set(key, list);
@@ -606,7 +627,7 @@ export class Container {
     method: string | [Abstract, string],
     callback: (instance: unknown, container: Container) => unknown,
   ): this {
-    this.#methodBindings.set(parseBindMethod(method), callback);
+    this.#methodBindings.set(this.#methodKey(method), callback);
     return this;
   }
 
@@ -661,7 +682,7 @@ export class Container {
 
     if (Array.isArray(callback)) {
       const [abstract, method] = callback;
-      const methodKey = parseBindMethod(callback);
+      const methodKey = this.#methodKey(callback);
       const instance = this.make(abstract);
       if (this.hasMethodBinding(methodKey)) {
         return this.#methodBindings.get(methodKey)!(instance, this);
@@ -680,7 +701,7 @@ export class Container {
     const inject = (callback as { inject?: Abstract[] }).inject;
     if (Array.isArray(inject)) {
       const deps = inject.map((dep) => {
-        const k = keyOf(dep);
+        const k = nameOf(dep);
         if (Object.prototype.hasOwnProperty.call(parameters, k)) {
           return parameters[k];
         }
@@ -712,7 +733,7 @@ export class Container {
     ];
     if (typeof fn !== "function") {
       throw new BindingResolutionError(
-        Class ? `${keyOf(Class)}@${method}` : method,
+        Class ? `${nameOf(Class)}@${method}` : method,
       );
     }
     const types = methodParamTypes(fn, Class, methodName);
@@ -720,7 +741,7 @@ export class Container {
       return fn.apply(instance, this.#valuesFromParameters(parameters));
     }
     const deps = types.map((type, index) => {
-      const typeKey = keyOf(type);
+      const typeKey = nameOf(type);
       if (Object.prototype.hasOwnProperty.call(parameters, typeKey)) {
         return parameters[typeKey];
       }
@@ -737,7 +758,7 @@ export class Container {
     concrete: Concrete<T> | undefined,
     shared: boolean,
   ): void {
-    const key = keyOf(abstract);
+    const key = this.#keyOf(abstract);
     this.#instances.delete(key);
     this.#aliases.delete(key);
 
@@ -769,7 +790,7 @@ export class Container {
 
   #build(concrete: Concrete, forKey?: string): unknown {
     if (isConstructor(concrete)) {
-      return this.#buildClass(concrete, forKey ?? keyOf(concrete));
+      return this.#buildClass(concrete, forKey ?? this.#keyOf(concrete));
     }
     return (concrete as (container: Container, parameters?: Record<string, unknown>) => unknown)(
       this,
@@ -780,7 +801,7 @@ export class Container {
   #buildClass(Class: ClassType, consumerKey: string): unknown {
     const types = paramTypesOf(Class);
     const deps = types.map((type, index) => {
-      const typeKey = keyOf(type);
+      const typeKey = nameOf(type);
       if (Object.prototype.hasOwnProperty.call(this.#parameterOverride, typeKey)) {
         return this.#parameterOverride[typeKey];
       }
@@ -818,7 +839,7 @@ export class Container {
   }
 
   #resolveDependency(consumerKey: string, type: Function): unknown {
-    const needsKey = keyOf(type);
+    const needsKey = this.#keyOf(type);
     const contextual = this.#contextual.get(consumerKey)?.get(needsKey);
     if (contextual) {
       if (contextual.type === "tagged") {
@@ -887,13 +908,14 @@ class ContextualBindingBuilder {
   constructor(
     private container: Container,
     private whenKey: string,
+    private keyOf: (abstract: Abstract) => string,
   ) {}
 
   needs(abstract: Abstract): ContextualNeedsBuilder {
     return new ContextualNeedsBuilder(
       this.container,
       this.whenKey,
-      keyOf(abstract),
+      this.keyOf(abstract),
     );
   }
 }

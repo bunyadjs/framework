@@ -439,3 +439,85 @@ test("Reflect.decorate applies property decorators without a method descriptor",
   expect(seen).toContain("id");
   expect(new Sample().id).toBe(1);
 });
+
+/** Two different classes that are both called `Report`, as two folders of an app can have. */
+function twoReports() {
+  const sales = (() => {
+    class Report {
+      kind = "sales";
+    }
+    return Report;
+  })();
+  const stock = (() => {
+    class Report {
+      kind = "stock";
+    }
+    return Report;
+  })();
+  return { sales, stock };
+}
+
+test("two classes with the same name keep their own bindings", () => {
+  const { sales, stock } = twoReports();
+  const c = new Container();
+  c.singleton(sales);
+  expect(c.bound(stock)).toBe(false);
+  c.singleton(stock);
+  expect(c.make(sales).kind).toBe("sales");
+  expect(c.make(stock).kind).toBe("stock");
+  expect(c.make(sales)).toBe(c.make(sales));
+  c.forgetInstance(stock);
+  expect(c.resolved(sales)).toBe(true);
+  expect(c.resolved(stock)).toBe(false);
+});
+
+test("a class that is not bound is built itself, not the bound class with its name", () => {
+  const { sales, stock } = twoReports();
+  const c = new Container();
+  c.instance(sales, new sales());
+  expect(c.make(stock)).toBeInstanceOf(stock);
+});
+
+test("the first class bound under a name is still found by that name", () => {
+  const { sales, stock } = twoReports();
+  const c = new Container();
+  // Only asking about a class does not take the name.
+  expect(c.bound(stock)).toBe(false);
+  c.bind(sales);
+  c.bind(stock);
+  expect(c.make<{ kind: string }>("Report").kind).toBe("sales");
+
+  const other = new Container();
+  other.bind(stock);
+  expect(other.make<{ kind: string }>("Report").kind).toBe("stock");
+  other.flush();
+  other.bind(sales);
+  expect(other.make<{ kind: string }>("Report").kind).toBe("sales");
+});
+
+test("same-named classes can depend on each other and have their own contextual bindings", () => {
+  const { sales, stock } = twoReports();
+  const Outer = (() => {
+    class Report {
+      static inject = [sales, stock];
+      constructor(
+        readonly a: { kind: string },
+        readonly b: { kind: string },
+      ) {}
+    }
+    return Report;
+  })();
+  const c = new Container();
+  c.when(Outer).needs(stock).give(() => ({ kind: "given" }));
+  const built = c.make(Outer);
+  expect(built.a.kind).toBe("sales");
+  expect(built.b.kind).toBe("given");
+});
+
+test("a string binding and a class with that name are still the same entry", () => {
+  const { sales } = twoReports();
+  const c = new Container();
+  c.bind("Report", () => ({ kind: "by name" }));
+  expect(c.bound(sales)).toBe(true);
+  expect(c.make(sales).kind).toBe("by name");
+});
