@@ -1,3 +1,4 @@
+import { getScopedLocale, setScopedLocale } from "@bunyad/common";
 import { join } from "node:path";
 import { existsSync, readdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -329,14 +330,16 @@ export class Application extends Container {
   }
 
   getLocale(): string {
-    return this.#locale;
+    return getScopedLocale() ?? this.#locale;
   }
 
   currentLocale(): string {
     return this.getLocale();
   }
 
+  /** Switch the locale. In a request or a queued job this lasts until it ends and affects nothing else; elsewhere it changes the default. */
   setLocale(locale: string): void {
+    if (setScopedLocale(locale)) return;
     this.#locale = locale;
     this.config.set("app.locale", locale);
   }

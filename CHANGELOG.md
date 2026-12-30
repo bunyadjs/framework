@@ -6,6 +6,7 @@ All `@bunyad/*` packages and `create-bunyad` share one version number and are re
 
 ### Fixed
 
+- **`setLocale` no longer changes the language of other requests.** The locale was one value for the whole process, so two visitors with different languages at the same time could both get the same one. A locale set in a request or a queued job, with `setLocale()` or `app.setLocale()`, now lasts until that request or job ends, and `trans()` follows both. Set outside a request, for example at boot, it still changes the default. `config("app.locale")` keeps the default and is no longer changed by `app.setLocale()` inside a request: read `getLocale()` instead.
 - **Two classes with the same name no longer share a container entry.** Bindings were stored under the class name, so with two classes called `Report`, asking for one could return the other. Each class now has its own entry. Looking up by name (`make("Report")`) still works and finds the first class bound under that name. An app that relied on one class replacing another only because the names matched must now bind it explicitly.
 - **Compiled apps bind models for controllers in route folders.** `bunyad compile` looked for model types only in controllers under `Http/Controllers`, so a controller such as `routes/orders/[order]/ShowOrderController.ts` got its model in `bunyad dev` but `undefined` in `bunyad start`. The compiler now reads route-folder controllers too. Run `bunyad compile` again to pick it up.
 

@@ -15,6 +15,7 @@ export {
   getPaginatorRequest,
   type PaginatorRequestLike,
 } from "./paginator-request.ts";
+export { runWithLocaleScope, getScopedLocale, setScopedLocale } from "./locale-scope.ts";
 export {
   DdException,
   useDdThrow,

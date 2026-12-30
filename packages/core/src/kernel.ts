@@ -16,6 +16,7 @@ import {
 import { isResponsable } from "@bunyad/contracts";
 import { ValidationException } from "@bunyad/validation";
 import {
+  runWithLocaleScope,
   DdException,
   ddHtmlPage,
   enableHttpDd,
@@ -91,6 +92,14 @@ export class HttpKernel {
   }
 
   handle(
+    raw: globalThis.Request,
+    pathname?: string,
+  ): Response | Promise<Response> {
+    // A locale set while handling this request must not reach the others.
+    return runWithLocaleScope(() => this.#handle(raw, pathname));
+  }
+
+  #handle(
     raw: globalThis.Request,
     pathname?: string,
   ): Response | Promise<Response> {
