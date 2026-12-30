@@ -289,6 +289,27 @@ Route.get("/ping", [PingController, "index"]).name("ping");
     expect(routes).toContain('name("ping")');
     expect(routes).toContain(".inject([])");
   });
+
+  test("a model type on a route-folder controller is bound in the compiled router", async () => {
+    await write("app/Models/Order.ts", "export default class Order {}\n");
+    await write(
+      "routes/orders/[order]/ShowOrderController.ts",
+      `import type Order from "../../../app/Models/Order.ts";
+export default class ShowOrderController { handle(order: Order) { return order; } }
+`,
+    );
+    const manifest = await compile({
+      root,
+      routesEntries: [join(root, "routes")],
+      plugins: [],
+      bootstrap: { applicationModule: join(root, "bootstrap/app.ts") },
+    });
+    expect(manifest.meta.router).toMatchObject({ count: 1, models: 1 });
+    const routes = await readFile(join(root, ".build/routes.ts"), "utf8");
+    expect(routes).toContain('import Order from "../app/Models/Order.ts";');
+    expect(routes).toContain('router.model("order", Order);');
+    expect(routes).toContain('.inject([{ kind: "model", param: "order" }])');
+  });
 });
 
 describe("migrations plugin", () => {

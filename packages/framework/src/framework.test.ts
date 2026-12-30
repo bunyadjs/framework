@@ -229,3 +229,62 @@ test("translations: dotted keys, folder namespaces, :name replacements and the f
   expect(t.trans("login.title")).toBe("Log in");
   t.clearTranslations();
 });
+
+test("a locale set in one request or job does not reach the others", async () => {
+  const { Application } = await import("@bunyad/core");
+  const { Router } = await import("@bunyad/router");
+  const { HttpKernel } = await import("@bunyad/core");
+  const { Job, Bus } = await import("@bunyad/queue");
+  const t = await import("./translator.ts");
+  t.clearTranslations();
+  t.setLocale("en");
+  t.addTranslations("en", { hi: "Hello" });
+  t.addTranslations("de", { hi: "Hallo" });
+  t.addTranslations("fr", { hi: "Bonjour" });
+
+  class GreetJob extends Job {
+    async handle() {
+      heard.push(t.trans("hi"));
+      t.setLocale("fr");
+      await Bun.sleep(1);
+      heard.push(t.trans("hi"));
+    }
+  }
+  const heard: string[] = [];
+
+  const router = new Router();
+  const app = new Application({ router, config: { app: { port: 0, locale: "en" } } });
+  router.get("/plain", () => t.trans("hi"));
+  router.get("/greet/{locale}/{ms}", async (request: { route(key: string): string }) => {
+    app.setLocale(request.route("locale"));
+    await Bun.sleep(Number(request.route("ms")));
+    return `${app.getLocale()} ${t.trans("hi")}`;
+  });
+  router.get("/job", async () => {
+    t.setLocale("de");
+    await Bus.dispatchSync(new GreetJob());
+    return t.trans("hi");
+  });
+  const kernel = new HttpKernel(app);
+  const get = async (path: string) => (await kernel.handle(new Request(`http://localhost${path}`))).text();
+
+  expect(await Promise.all([get("/greet/en/20"), get("/greet/de/5"), get("/greet/fr/10"), get("/plain")])).toEqual([
+    "en Hello",
+    "de Hallo",
+    "fr Bonjour",
+    "Hello",
+  ]);
+  expect(await get("/plain")).toBe("Hello");
+  // A job run inside a request starts with its locale, and what the job sets ends with the job.
+  expect(await get("/job")).toBe("Hallo");
+  expect(heard).toEqual(["Hallo", "Bonjour"]);
+  expect(t.getLocale()).toBe("en");
+  expect(app.getLocale()).toBe("en");
+  expect(app.config.get<string>("app.locale")).toBe("en");
+
+  // Outside a request the default changes, and requests follow it.
+  t.setLocale("fr");
+  expect(await get("/plain")).toBe("Bonjour");
+  t.setLocale("en");
+  t.clearTranslations();
+});

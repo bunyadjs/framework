@@ -1,5 +1,6 @@
 import { jobNameOf, type Job } from "./job.ts";
 import { cache } from "@bunyad/cache";
+import { runWithLocaleScope } from "@bunyad/common";
 import { getRateLimiter, Limit } from "@bunyad/http";
 
 export type JobMiddlewareNext = () => void | Promise<void>;
@@ -21,8 +22,12 @@ function isJobLike(value: unknown): value is Job {
   );
 }
 
-/** Run `middleware()` stack then `handle()`. */
-export async function runJob(job: Job): Promise<void> {
+/** Run `middleware()` stack then `handle()`. A locale the job sets ends with the job. */
+export function runJob(job: Job): Promise<void> {
+  return runWithLocaleScope(() => runJobStack(job));
+}
+
+async function runJobStack(job: Job): Promise<void> {
   const raw =
     typeof (job as Job & { middleware?: () => JobMiddleware[] }).middleware ===
     "function"
