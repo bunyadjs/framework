@@ -578,9 +578,9 @@ export function createRouterPlugin(options: {
           new () => object,
           string,
         ];
-        const found = controllers.get(Controller);
-        if (!found) continue;
-        const source = await readModuleSource(found.module, ctx.root);
+        const module = controllers.get(Controller)?.module ?? controllerSourceFile(Controller);
+        if (!module) continue;
+        const source = await readModuleSource(module, ctx.root);
         if (!source) continue;
         const paramList = controllerMethodParams(source, method);
         for (const p of paramList) {
