@@ -311,7 +311,7 @@ await new WelcomeMail("ada@example.com").later(60);
 await new WelcomeMail("ada@example.com").laterOn("emails", 60);
 ```
 
-Queued jobs use the handler name `SendQueuedMailable`. If the class was discovered under `app/Mail` (or you called `registerMailable`), the job stores the class name, constructor props, and pending attachments, then hydrates a fresh instance on the worker. Otherwise the rendered message is serialized as a plain payload.
+Queued jobs use the handler name `SendQueuedMailable`. If the class was discovered under `app/Mail` (or you called `registerMailable`), the job stores the class name (or its `static storedName`), constructor props, and pending attachments, then hydrates a fresh instance on the worker. Otherwise the rendered message is serialized as a plain payload.
 
 ## Testing
 

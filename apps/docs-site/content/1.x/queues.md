@@ -120,7 +120,7 @@ export default class ProcessPodcast extends Job {
 
 ### Job names
 
-A job is stored under its class name, and the worker finds the class again by that name. Set a static `jobName` when a bundler may rename classes, or when two job classes share a name:
+A job is stored under its class name, and the worker finds the class again by that name. `bunyad compile` keeps the names of classes in `app/Jobs`. Set a static `jobName` when you bundle the app another way, or when two job classes share a name:
 
 ```ts
 export default class ProcessPodcast extends Job {

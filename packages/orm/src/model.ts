@@ -81,6 +81,7 @@ import {
   getMorphedModel,
   enforceMorphMap,
   morphMap,
+  morphMapSelf,
   registerMorphClass,
   requireMorphMap,
   morphTypeFor,
@@ -599,6 +600,9 @@ function canPersistSync(ctor: ModelClass, conn: Connection): boolean {
  */
 export class Model {
   static table: string;
+
+  /** The name stored as polymorphic type and in queued jobs (defaults to the class name; `morphMap` aliases win). */
+  declare static storedName?: string;
   static primaryKey = "id";
   /**
    * `$incrementing` — false for UUID / ULID / assigned keys.
@@ -3961,6 +3965,7 @@ export {
   MorphedByMany,
   clearMorphMap,
   morphMap,
+  morphMapSelf,
   enforceMorphMap,
   requireMorphMap,
   getMorphedModel,

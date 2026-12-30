@@ -699,6 +699,7 @@ export { ResetPassword, VerifyEmail } from "./auth-notifications.ts";
 
 export {
   setPreloadedDiscovery,
+  setPreloadedJobs,
   getPreloadedDiscovery,
   type PreloadedDiscovery,
 } from "./discovery.ts";
@@ -746,6 +747,7 @@ export {
   type SessionConfig,
 } from "./providers/index.ts";
 
+export { classNameOf, findClassName, stampClassName } from "@bunyad/contracts";
 export { installGlobals } from "./globals.ts";
 export { trans, addTranslations, loadTranslations, translations, setLocale, getLocale, setFallbackLocale, clearTranslations } from "./translator.ts";
 

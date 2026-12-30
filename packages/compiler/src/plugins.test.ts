@@ -89,6 +89,7 @@ describe("compile()", () => {
       "router",
       "migrations",
       "discovery",
+      "class-names",
       "config",
       "server",
       "workers",

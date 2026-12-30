@@ -33,6 +33,11 @@ export type PreloadedDiscovery = {
 
 let preloaded: PreloadedDiscovery | undefined;
 
+/** Add the job classes found at compile time, keeping the other discoveries. */
+export function setPreloadedJobs(jobs: JobClass[]): void {
+  preloaded = { ...preloaded, jobs };
+}
+
 /** Register compile-time discoveries before `createApplication()`. */
 export function setPreloadedDiscovery(value: PreloadedDiscovery): void {
   preloaded = value;
@@ -161,7 +166,7 @@ export async function discoverJobs(app: Application): Promise<void> {
   if (!queue) return;
   const cached = preloaded?.jobs;
   if (cached) {
-    for (const Class of cached) queue.registerJob(Class);
+    for (const Class of cached) if (isJobClass(Class)) queue.registerJob(Class);
     return;
   }
 

@@ -35,6 +35,7 @@
     }
   },
   "dependencies": {
+    "@bunyad/contracts": "workspace:^",
     "@bunyad/auth": "workspace:^",
     "@bunyad/http": "workspace:^",
     "@bunyad/core": "workspace:^",

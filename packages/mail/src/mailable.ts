@@ -1,4 +1,10 @@
-import type { Mailer, MailMessage, MailAttachment } from "@bunyad/contracts";
+import {
+  classNameOf,
+  findClassName,
+  type Mailer,
+  type MailMessage,
+  type MailAttachment,
+} from "@bunyad/contracts";
 import {
   asAddressField,
   mergeAddressLists,
@@ -331,7 +337,7 @@ let mailStorage: MailStorage | undefined;
 
 /** Register a mailable class so queued jobs can revive it by name. */
 export function registerMailable(Ctor: MailableConstructor): void {
-  mailableRegistry.set(Ctor.name, Ctor);
+  mailableRegistry.set(classNameOf(Ctor), Ctor);
 }
 
 export function getMailable(name: string): MailableConstructor | undefined {
@@ -395,6 +401,9 @@ export function applyAlwaysDefaults(message: MailMessage): MailMessage {
  * Buildable mail message.
  */
 export abstract class Mailable {
+  /** The name a queued mailable is stored and found under (defaults to the class name). */
+  declare static storedName?: string;
+
   /**
    * When true, `mail()` pushes a queue job instead of sending inline.
    * Requires `setMailQueue()`.
@@ -1025,7 +1034,7 @@ export abstract class Mailable {
   toQueuePayload(): QueuedMailablePayload {
     return {
       kind: "mailable",
-      name: this.constructor.name,
+      name: classNameOf(this.constructor),
       props: plainProps(this),
       pending: serializePending(pendingOf(this)),
       delay: this.delay,
@@ -1087,8 +1096,8 @@ export async function mail(mailable: Mailable): Promise<void> {
     if (!mailQueue) {
       throw new Error("Mail queue is not configured. Call setMailQueue().");
     }
-    const name = mailable.constructor.name;
-    const payload: QueuedMailablePayload = mailableRegistry.has(name)
+    const name = findClassName(mailable.constructor);
+    const payload: QueuedMailablePayload = name !== undefined && mailableRegistry.has(name)
       ? mailable.toQueuePayload()
       : {
           kind: "message",

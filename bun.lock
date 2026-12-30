@@ -99,6 +99,7 @@
       "name": "@bunyad/broadcasting",
       "version": "0.2.0-beta.12",
       "dependencies": {
+        "@bunyad/contracts": "workspace:^",
         "@bunyad/events": "workspace:^",
         "@bunyad/http": "workspace:^",
         "@bunyad/router": "workspace:^",
@@ -150,6 +151,7 @@
       "dependencies": {
         "@bunyad/auth": "workspace:^",
         "@bunyad/common": "workspace:^",
+        "@bunyad/contracts": "workspace:^",
         "@bunyad/http": "workspace:^",
         "@bunyad/router": "workspace:^",
       },
@@ -265,6 +267,7 @@
       "name": "@bunyad/features",
       "version": "0.2.0-beta.12",
       "dependencies": {
+        "@bunyad/contracts": "workspace:^",
         "@bunyad/http": "workspace:^",
       },
     },
@@ -416,6 +419,7 @@
       "version": "0.2.0-beta.12",
       "dependencies": {
         "@bunyad/common": "workspace:^",
+        "@bunyad/contracts": "workspace:^",
         "@bunyad/database": "workspace:^",
       },
     },
@@ -424,6 +428,7 @@
       "version": "0.2.0-beta.12",
       "dependencies": {
         "@bunyad/auth": "workspace:^",
+        "@bunyad/contracts": "workspace:^",
         "@bunyad/core": "workspace:^",
         "@bunyad/http": "workspace:^",
         "@bunyad/router": "workspace:^",

@@ -1,3 +1,5 @@
+import { classNameOf } from "@bunyad/contracts";
+
 /**
  * `ShouldQueue` marker — Job subclasses are queueable via the active
  * connection (sync runs immediately; memory/database/redis defer to workers).
@@ -12,12 +14,12 @@ export type JobClass = (abstract new (...args: never[]) => Job) & { jobName?: st
 
 /**
  * The name a job is stored and looked up under: the class's static `jobName`,
- * or the class name. Set `jobName` when a bundler renames classes, or when two
- * job classes share a name.
+ * or its class name (see `classNameOf`). Set `jobName` when a bundler renames
+ * classes, or when two job classes share a name.
  */
 export function jobNameOf(job: Job | JobClass): string {
   const Class = (typeof job === "function" ? job : job.constructor) as JobClass;
-  return Object.hasOwn(Class, "jobName") && Class.jobName ? Class.jobName : Class.name;
+  return Object.hasOwn(Class, "jobName") && Class.jobName ? Class.jobName : classNameOf(Class);
 }
 
 /**

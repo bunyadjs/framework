@@ -1,3 +1,7 @@
 [
-  "isResponsable"
+  "classNameOf",
+  "findClassName",
+  "isResponsable",
+  "onClassNameStamped",
+  "stampClassName"
 ]

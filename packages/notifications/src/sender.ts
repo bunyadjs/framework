@@ -1,3 +1,4 @@
+import { classNameOf, findClassName } from "@bunyad/contracts";
 import { Mail, getMailer, type Mailable } from "@bunyad/mail";
 import type {
   DatabaseNotificationRecord,
@@ -69,7 +70,7 @@ const notificationRegistry = new Map<string, NotificationConstructor>();
 
 /** Register a notification class so queued jobs can revive it by name. */
 export function registerNotification(Ctor: NotificationConstructor): void {
-  notificationRegistry.set(Ctor.name, Ctor);
+  notificationRegistry.set(classNameOf(Ctor), Ctor);
 }
 
 export function getRegisteredNotification(
@@ -80,6 +81,12 @@ export function getRegisteredNotification(
 
 export function clearNotificationRegistry(): void {
   notificationRegistry.clear();
+}
+
+/** The type a notifiable is stored under: its `notificationType`, or its class name. */
+function notifiableTypeOf(notifiable: Notifiable): string {
+  if (notifiable.notificationType != null) return notifiable.notificationType;
+  return notifiable.constructor ? classNameOf(notifiable.constructor) : "User";
 }
 
 function plainProps(instance: object): Record<string, unknown> {
@@ -197,11 +204,8 @@ export class NotificationSender {
       }
       await this.#database.store({
         id: crypto.randomUUID(),
-        type: notification.constructor.name,
-        notifiableType:
-          notifiable.notificationType ??
-          notifiable.constructor?.name ??
-          "User",
+        type: classNameOf(notification.constructor),
+        notifiableType: notifiableTypeOf(notifiable),
         notifiableId: notifiable.id,
         data,
       });
@@ -252,9 +256,9 @@ export class NotificationSender {
       const { getBroadcaster } = await import("@bunyad/broadcasting");
       await getBroadcaster().broadcast(
         channels,
-        message.eventName(notification.constructor.name),
+        message.eventName(classNameOf(notification.constructor)),
         {
-          type: notification.constructor.name,
+          type: classNameOf(notification.constructor),
           ...message.data,
         },
       );
@@ -360,8 +364,8 @@ export class NotificationSender {
           "Queued notification requires NotificationSender({ queue }).",
         );
       }
-      const name = notification.constructor.name;
-      const payload: QueuedNotificationPayload = notificationRegistry.has(name)
+      const name = findClassName(notification.constructor);
+      const payload: QueuedNotificationPayload = name !== undefined && notificationRegistry.has(name)
         ? {
             kind: "serialized",
             notifiable: serializeNotifiable(notifiable),
@@ -400,9 +404,7 @@ export function notify(
 /** `$user->notifications` database inbox. */
 export function databaseNotifications(notifiable: Notifiable) {
   const repo = getNotificationSender().database;
-  const type =
-    notifiable.notificationType ??
-    (notifiable.constructor as { name: string }).name;
+  const type = notifiableTypeOf(notifiable);
   const id = notifiable.id!;
 
   return {
@@ -452,11 +454,7 @@ export function routeNotificationForBroadcast(notifiable: Notifiable): string[] 
   if (notifiable.id == null) {
     throw new Error("Notifiable must have an id for the broadcast channel.");
   }
-  const type =
-    notifiable.notificationType ??
-    (notifiable.constructor as { name?: string }).name ??
-    "User";
-  return [`${type}.${notifiable.id}`];
+  return [`${notifiableTypeOf(notifiable)}.${notifiable.id}`];
 }
 
 function fallbackBroadcastMessage(

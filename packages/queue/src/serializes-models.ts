@@ -1,3 +1,5 @@
+import { classNameOf } from "@bunyad/contracts";
+
 const SERIALIZES_MODELS = Symbol.for("bunyad.queue.serializesModels");
 
 const MODEL_MARKER = "__bunyad_model__";
@@ -30,7 +32,7 @@ const modelRegistry = new Map<string, SerializableModelClass>();
 export function registerSerializableModel(
   ModelClass: SerializableModelClass,
 ): void {
-  modelRegistry.set(ModelClass.name, ModelClass);
+  modelRegistry.set(classNameOf(ModelClass), ModelClass);
 }
 
 export function clearSerializableModels(): void {
@@ -87,7 +89,7 @@ function serializeValue(value: unknown): unknown {
     const attrs = value.getAttributes();
     return {
       [MODEL_MARKER]: true,
-      class: ctor.name,
+      class: classNameOf(ctor),
       key: attrs[key] as string | number,
     } satisfies ModelIdentifier;
   }

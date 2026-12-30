@@ -1,6 +1,7 @@
 /**
  * Relation classes and morph map.
  */
+import { classNameOf, findClassName, onClassNameStamped } from "@bunyad/contracts";
 import { wrapSqlName } from "@bunyad/database";
 import { OrmCollection } from "./orm-collection.ts";
 import {
@@ -15,6 +16,12 @@ import { fireModelEvent, hasAnyModelEventListeners } from "./model-events.ts";
 
 /** Register morph type aliases (`Relation::morphMap`). */
 const morphAliases = new Map<string, ModelClass>();
+
+/** Models whose alias is their own class name (`@HasUuids()`, `@HasUlids()`), with the key they were filed under. */
+const selfNamedAliases = new Map<ModelClass, string>();
+
+/** Marks the key of a self-named model that has no name yet. Never stored. */
+const UNNAMED_ALIAS = "\0unnamed:";
 
 /** ModelQuery methods that mutate the builder and return it — forwarded onto relations. */
 const RELATION_QUERY_CHAIN = [
@@ -187,12 +194,53 @@ let morphMapRequired = false;
 /** Class names used by two different model classes — never resolved by name alone. */
 const ambiguousClassNames = new Set<string>();
 
+/** Runs on every use of a model, so classes already filed return at once. */
+const filedClasses = new WeakSet<ModelClass>();
+
 export function registerMorphClass(model: ModelClass): void {
-  if (!model.name) return;
-  const existing = knownClasses.get(model.name);
-  if (!existing) knownClasses.set(model.name, model);
-  else if (existing !== model) ambiguousClassNames.add(model.name);
+  if (filedClasses.has(model)) return;
+  const name = findClassName(model);
+  if (name === undefined) return;
+  filedClasses.add(model);
+  const existing = knownClasses.get(name);
+  if (!existing) knownClasses.set(name, model);
+  else if (existing !== model) ambiguousClassNames.add(name);
 }
+
+/** Put a model on the morph map under its own class name. */
+export function morphMapSelf(model: ModelClass): void {
+  const key = findClassName(model) ?? `${UNNAMED_ALIAS}${selfNamedAliases.size}`;
+  selfNamedAliases.set(model, key);
+  morphAliases.set(key, model);
+}
+
+// Class decorators and model boots run while modules load, before a compiled
+// entry can stamp the source names: file those models again under the real name.
+onClassNameStamped((target) => {
+  const model = target as unknown as ModelClass;
+  const name = classNameOf(model);
+
+  const oldAlias = selfNamedAliases.get(model);
+  if (oldAlias !== undefined && oldAlias !== name && morphAliases.get(oldAlias) === model) {
+    // Rebuilt in place: the first alias of a model is the one that is stored.
+    const entries = [...morphAliases];
+    const taken = morphAliases.has(name);
+    morphAliases.clear();
+    for (const [alias, cls] of entries) {
+      if (alias !== oldAlias) morphAliases.set(alias, cls);
+      else if (!taken) morphAliases.set(name, cls);
+    }
+    selfNamedAliases.set(model, name);
+  }
+
+  if (filedClasses.has(model)) {
+    for (const [known, cls] of knownClasses) {
+      if (cls === model && known !== name) knownClasses.delete(known);
+    }
+    filedClasses.delete(model);
+    registerMorphClass(model);
+  }
+});
 
 /**
  * `Relation::morphMap` — register aliases, or read the current map when called
@@ -205,12 +253,17 @@ export function morphMap(
   merge = true,
 ): Record<string, ModelClass> {
   if (map) {
-    if (!merge) morphAliases.clear();
+    if (!merge) {
+      morphAliases.clear();
+      selfNamedAliases.clear();
+    }
     for (const [alias, cls] of Object.entries(map)) {
       morphAliases.set(alias, cls);
     }
   }
-  return Object.fromEntries(morphAliases);
+  return Object.fromEntries(
+    [...morphAliases].filter(([alias]) => !alias.startsWith(UNNAMED_ALIAS)),
+  );
 }
 
 /** `Relation::enforceMorphMap` — register the map and refuse unmapped classes. */
@@ -233,12 +286,15 @@ export function requiresMorphMap(): boolean {
 
 export function clearMorphMap(): void {
   morphAliases.clear();
+  selfNamedAliases.clear();
   morphMapRequired = false;
 }
 
 export function morphTypeFor(model: ModelClass): string {
   for (const [alias, cls] of morphAliases) {
-    if (cls === model) return alias;
+    if (cls === model) {
+      return alias.startsWith(UNNAMED_ALIAS) ? classNameOf(model) : alias;
+    }
   }
   if (morphMapRequired) {
     throw new Error(
@@ -246,7 +302,7 @@ export function morphTypeFor(model: ModelClass): string {
     );
   }
   registerMorphClass(model);
-  return model.name;
+  return classNameOf(model);
 }
 
 /** `Relation::getMorphedModel` — class for an alias, or undefined. */
@@ -342,7 +398,7 @@ export class MorphMany<T extends Model = Model> {
   getInverse(): string | undefined {
     if (this.#inverse === undefined) return undefined;
     if (typeof this.#inverse === "string") return this.#inverse;
-    const name = (this.parent.constructor as ModelClass).name;
+    const name = classNameOf(this.parent.constructor);
     return name.charAt(0).toLowerCase() + name.slice(1);
   }
 
@@ -618,7 +674,7 @@ export class HasMany<T extends Model = Model> {
   getInverse(): string | undefined {
     if (this.#inverse === undefined) return undefined;
     if (typeof this.#inverse === "string") return this.#inverse;
-    const name = (this.parent.constructor as ModelClass).name;
+    const name = classNameOf(this.parent.constructor);
     return name.charAt(0).toLowerCase() + name.slice(1);
   }
 
@@ -768,7 +824,7 @@ export class HasOne<T extends Model = Model> {
   getInverse(): string | undefined {
     if (this.#inverse === undefined) return undefined;
     if (typeof this.#inverse === "string") return this.#inverse;
-    const name = (this.parent.constructor as ModelClass).name;
+    const name = classNameOf(this.parent.constructor);
     return name.charAt(0).toLowerCase() + name.slice(1);
   }
 

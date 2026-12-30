@@ -1,3 +1,4 @@
+import { findClassName } from "@bunyad/contracts";
 import {
   NotificationSender,
   getNotificationSender,
@@ -26,7 +27,7 @@ function matchesType(
   notification: Notification,
   type: NotificationType | string,
 ): boolean {
-  if (typeof type === "string") return notification.constructor.name === type;
+  if (typeof type === "string") return findClassName(notification.constructor) === type;
   return notification.constructor === type;
 }
 

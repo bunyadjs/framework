@@ -1,3 +1,4 @@
+import { classNameOf } from "@bunyad/contracts";
 import type { FeatureIdentifier } from "./types.ts";
 
 /** Null / global scope key. */
@@ -21,9 +22,8 @@ export function scopeKey(scope: unknown): string {
       return obj.toFeatureIdentifier();
     }
     if (obj.id != null) {
-      const name =
-        (obj as { constructor?: { name?: string } }).constructor?.name ||
-        "Object";
+      const ctor = (obj as { constructor?: unknown }).constructor;
+      const name = typeof ctor === "function" ? classNameOf(ctor) : "Object";
       return `${name}|${obj.id}`;
     }
   }

@@ -1,4 +1,5 @@
 import type { CompilerPlugin, GenerateContext } from "../types.ts";
+import { classNamesPreamble } from "./class-names.ts";
 
 export type ServerBootstrap = {
   applicationModule: string;
@@ -77,7 +78,7 @@ export function createServerPlugin(bootstrap: ServerBootstrap): CompilerPlugin {
       const source = `${standalonePreamble(ctx)}import { serve } from "@bunyad/core";
 import { createCompiledRouter } from "./routes.ts";
 import { createApplication } from "${appImport}";
-
+${classNamesPreamble(ctx)}
 const app = await createApplication({ router: createCompiledRouter() });
 serve(app);
 `;

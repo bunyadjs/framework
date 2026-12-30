@@ -2,6 +2,18 @@
 
 All `@bunyad/*` packages and `create-bunyad` share one version number and are released together. See [docs/STABILITY.md](docs/STABILITY.md) for what each stage promises and [docs/UPGRADING.md](docs/UPGRADING.md) for how to move between releases.
 
+## Unreleased
+
+### Fixed
+
+- **Stored class names no longer change with each minified build.** Queued mailables, notification types, broadcast event names, permission subjects, feature scopes, polymorphic types and models inside queued jobs were saved under `Class.name`. A minified build renames classes, and differently each time, so a saved notification type or a queued job could stop matching after the next deploy. `bunyad compile` now records the source names of the classes in `app/Jobs`, `app/Mail`, `app/Notifications`, `app/Models` and the broadcast events in `app/Events`. Apps that are not minified store exactly what they stored before. Rows an earlier minified build saved under a short name are not changed.
+- **Compiled single-file apps know their job classes.** They were looked up in `app/Jobs` on disk, which a single file does not have, so its queue worker could not run them.
+- **A class without a name is refused where its name would be stored,** with an error that says what to add. An empty name used to be saved.
+
+### Added
+
+- **`static storedName`** on mailables, notifications, broadcast events and models sets the name they are stored and sent under. Use it when you bundle the app without `bunyad compile`. It is not inherited. `classNameOf(Class)` returns the name in use.
+
 ## 0.2.0-beta.12
 
 Published under the `beta` npm tag. Queue, ORM and starter-kit fixes. Existing code does not need changes, and `jobs` tables built from the old docs keep working.

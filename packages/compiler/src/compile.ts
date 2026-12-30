@@ -10,6 +10,7 @@ import { createWorkersPlugin } from "./plugins/workers.ts";
 import { createMigrationsPlugin } from "./plugins/migrations.ts";
 import { createDiscoveryPlugin } from "./plugins/discovery.ts";
 import { createConfigPlugin } from "./plugins/config.ts";
+import { createClassNamesPlugin } from "./plugins/class-names.ts";
 import { resolve } from "node:path";
 import { access } from "node:fs/promises";
 
@@ -61,6 +62,7 @@ export async function compile(options: CompileOptions): Promise<ManifestV1> {
     }),
     createMigrationsPlugin(),
     createDiscoveryPlugin(),
+    createClassNamesPlugin(),
     createConfigPlugin(),
     createServerPlugin(options.bootstrap),
     createWorkersPlugin({
@@ -134,3 +136,4 @@ export { createWorkersPlugin } from "./plugins/workers.ts";
 export { createMigrationsPlugin } from "./plugins/migrations.ts";
 export { createDiscoveryPlugin } from "./plugins/discovery.ts";
 export { createConfigPlugin } from "./plugins/config.ts";
+export { createClassNamesPlugin } from "./plugins/class-names.ts";
