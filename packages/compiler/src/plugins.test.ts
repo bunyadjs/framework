@@ -91,6 +91,8 @@ describe("compile()", () => {
       "discovery",
       "class-names",
       "config",
+      "translations",
+      "entry",
       "server",
       "workers",
       "first",

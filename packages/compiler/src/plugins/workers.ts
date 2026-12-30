@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { CompilerPlugin, GenerateContext } from "../types.ts";
-import { classNamesPreamble } from "./class-names.ts";
+import { beforeBoot, entryPreamble, SERVE_CALL } from "./entry.ts";
 
 export type WorkersBootstrap = {
   applicationModule: string;
@@ -21,52 +21,6 @@ function rel(fromFile: string, toFile: string): string {
   }
   const ups = fromParts.length - 1 - i;
   return `${"../".repeat(ups)}${toParts.slice(i).join("/")}`;
-}
-
-function viewsPreamble(hasViews: boolean): string {
-  if (!hasViews) return "";
-  return `import { setPreloadedViews } from "@bunyad/view";
-import { views as compiledViews } from "./views/index.js";
-setPreloadedViews(compiledViews);
-
-`;
-}
-
-function migrationsPreamble(hasMigrations: boolean): string {
-  if (!hasMigrations) return "";
-  return `import { setPreloadedMigrations } from "@bunyad/database";
-import { migrations as compiledMigrations } from "./migrations.js";
-setPreloadedMigrations(compiledMigrations);
-
-`;
-}
-
-function discoveryPreamble(hasDiscovery: boolean): string {
-  if (!hasDiscovery) return "";
-  return `import { applyPreloadedDiscovery } from "./discovery.ts";
-applyPreloadedDiscovery();
-
-`;
-}
-
-function compiledEnvPreamble(): string {
-  return `process.env.BUNYAD_COMPILED ??= "1";
-
-`;
-}
-
-function entryPreamble(ctx: { ir: Map<string, unknown> }): string {
-  return (
-    compiledEnvPreamble() +
-    viewsPreamble(ctx.ir.has("view")) +
-    migrationsPreamble(
-      Boolean(
-        (ctx.ir.get("migrations") as { migrations?: unknown[] } | undefined)
-          ?.migrations?.length,
-      ),
-    ) +
-    discoveryPreamble(ctx.ir.has("discovery"))
-  );
 }
 
 /**
@@ -108,7 +62,7 @@ export function createWorkersPlugin(
 import { getQueue } from "${queueModule}";
 import { createCompiledRouter } from "./routes.ts";
 import { createApplication } from "${appImport}";
-${classNamesPreamble(ctx)}
+${beforeBoot(ctx)}
 installShutdownHandlers();
 await createApplication({ router: createCompiledRouter() });
 
@@ -135,7 +89,7 @@ await getQueue().daemon({
 import { getSchedule } from "${scheduleModule}";
 import { createCompiledRouter } from "./routes.ts";
 import { createApplication } from "${appImport}";
-${classNamesPreamble(ctx)}${
+${beforeBoot(ctx)}${
   consoleImport
     ? `import { registerSchedule } from "${consoleImport}";`
     : ""
@@ -165,7 +119,7 @@ import { getQueue } from "${queueModule}";
 import { getSchedule } from "${scheduleModule}";
 import { createCompiledRouter } from "./routes.ts";
 import { createApplication } from "${standaloneAppImport}";
-${classNamesPreamble(ctx)}${
+${beforeBoot(ctx)}${
   standaloneConsoleImport
     ? `import { registerSchedule } from "${standaloneConsoleImport}";`
     : ""
@@ -194,7 +148,7 @@ if (mode === "queue") {
 ${standaloneConsoleImport ? "  registerSchedule();\n" : ""}  console.log("  INFO  schedule worker starting");
   await getSchedule().work({ signal: shutdownSignal() });
 } else if (mode === "http" || mode === "serve" || mode === "start") {
-  serve(app);
+  ${SERVE_CALL}
 } else {
   console.error(\`Unknown mode [\${mode}]. Use http, queue, or scheduler.\`);
   process.exitCode = 1;

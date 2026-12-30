@@ -12,6 +12,7 @@ import {
   redirect,
   resolveRequestMethod,
   type Middleware,
+  type FormRequestCtor,
 } from "@bunyad/http";
 import { isResponsable } from "@bunyad/contracts";
 import { ValidationException } from "@bunyad/validation";
@@ -289,8 +290,12 @@ export class HttpKernel {
     request: Request,
     plan: InjectSlot[] | null,
   ): unknown {
-    const needsForm = plan?.some((s) => s.kind === "form");
-    if (!needsForm && plan && plan.length > 0) {
+    const formSlot = plan?.find((s) => s.kind === "form");
+    // The compiled plan names the class: no source file to read.
+    if (formSlot?.request) {
+      return this.#finishFormCall(fn, formSlot.request as FormRequestCtor, request, plan);
+    }
+    if (!formSlot && plan && plan.length > 0) {
       return invokeWithInjectPlan(fn, plan, request);
     }
 

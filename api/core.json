@@ -45,6 +45,7 @@
   "resolveWorkerLaunch",
   "serve",
   "setApplicationInstance",
+  "setCompiledConfig",
   "setControllerInjectPlan",
   "setErrorPageRenderer",
   "setFormRequestAction",

@@ -54,6 +54,10 @@ export function bunyad(meta: { dir: string; main?: boolean }, options: BunyadOpt
     return app;
   };
 
-  if (meta.main || process.env.BUNYAD_SERVE) void createApplication().then((app) => serve(app, options.serve?.(app)));
-  return createApplication;
+  // In a single-file build every module is "main", and the generated entry is the one that serves.
+  if (process.env.BUNYAD_COMPILED !== "1" && (meta.main || process.env.BUNYAD_SERVE)) {
+    void createApplication().then((app) => serve(app, options.serve?.(app)));
+  }
+  /** The app's `serve` options, for the entries `bunyad compile` generates. */
+  return Object.assign(createApplication, { serveOptions: options.serve });
 }
