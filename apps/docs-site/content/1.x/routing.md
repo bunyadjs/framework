@@ -449,6 +449,8 @@ Route.get("/users/{user}", (request: Request) => {
 
 A model file at `app/Models/User.ts` is used for `{user}` when you have not called `Route.model`. An explicit `Route.model` wins over that file.
 
+A segment name stands for one model in the whole app. If one controller types `{item}` as `Product` and another types it as `Order`, the first one registered decides for both. Give them different names, such as `{product}` and `{order}`.
+
 #### Custom missing responses
 
 `missing` replaces the default 404 when a binder finds no model:

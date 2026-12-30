@@ -9,6 +9,7 @@ import { Router, getDefaultRouter, setActiveRouter, registerConventionModels, ap
 import {
   compiledConfigJsonPath,
   compiledConfigModulePath,
+  getCompiledConfig,
   isCompiledBootMode,
 } from "./compiled-boot.ts";
 import {
@@ -549,6 +550,15 @@ export class Application extends Container {
 
     // Compiled path: use `.build` artifacts — never readdir `config/`.
     if (isCompiledBootMode(this.#basePath)) {
+      const bundled = getCompiledConfig();
+      if (bundled) {
+        bundled(
+          (name, value) => this.config.set(name, value),
+          (path = "") => this.databasePath(path),
+          this,
+        );
+        return this;
+      }
       const modulePath = compiledConfigModulePath(this.#basePath);
       if (existsSync(modulePath)) {
         try {

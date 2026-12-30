@@ -456,6 +456,7 @@
   "setPermissions",
   "setPreloadedDiscovery",
   "setPreloadedJobs",
+  "setPreloadedTranslations",
   "setPreloadedViews",
   "setPresenceFanout",
   "setPresenceStore",

@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { BunyadError } from "@bunyad/common";
-import { middlewareAliasOf } from "@bunyad/http";
-import { dirname, join } from "node:path";
+import { isFormRequestCtor, middlewareAliasOf } from "@bunyad/http";
+import { dirname, join, relative } from "node:path";
 import {
   Route,
   loadRouteModule,
@@ -21,19 +21,19 @@ import type {
   GenerateContext,
 } from "../types.ts";
 
-type ControllerIR = {
+/** A class the generated file imports. */
+type ClassRef = {
   module: string;
   exportName: string;
   className: string;
-  method: string;
 };
 
-type ModelIR = {
-  param: string;
-  module: string;
-  exportName: string;
-  className: string;
-};
+type ControllerIR = ClassRef & { method: string };
+
+/** A plan slot, with the form request class to import. */
+type SlotIR = Exclude<InjectSlot, { kind: "form" }> | { kind: "form"; request: ClassRef };
+
+type ModelIR = ClassRef & { param: string };
 
 type RouteIR = {
   methods: string[];
@@ -47,22 +47,16 @@ type RouteIR = {
   controller?: ControllerIR;
   declaration?: RouteDeclaration;
   /** Precomputed inject plan stamped onto compiled routes (no request-path Glob). */
-  inject: InjectSlot[];
+  inject: SlotIR[];
   /** The view file of the action, relative to the app. */
   page?: string;
-};
-
-type ConstructorDepIR = {
-  className: string;
-  module: string;
-  exportName: string;
 };
 
 type RouterIR = {
   routes: RouteIR[];
   models: ModelIR[];
   entries: string[];
-  constructorInject: Record<string, ConstructorDepIR[]>;
+  constructorInject: Array<{ controller: ClassRef; deps: ClassRef[] }>;
 };
 
 function relativeImport(fromFile: string, toFile: string): string {
@@ -78,6 +72,16 @@ function relativeImport(fromFile: string, toFile: string): string {
   }
   const ups = fromParts.length - 1 - i;
   return `${"../".repeat(ups)}${toParts.slice(i).join("/")}`;
+}
+
+/**
+ * The file an import in `fromFile` means, as a path under `root`. Bun answers with the
+ * real path, which differs when the app is opened through a symlink (`current -> releases/12`).
+ */
+function resolveImport(spec: string, fromFile: string, root: string): string {
+  const file = Bun.resolveSync(spec, dirname(fromFile));
+  const inside = relative(realpathSync(root), file);
+  return inside.startsWith("..") || file.startsWith(`${root}/`) ? file : join(root, inside);
 }
 
 const SKIP_CTOR_TYPES = new Set([
@@ -102,10 +106,11 @@ async function constructorDepsFromSource(
   source: string,
   file: string,
   className: string,
-): Promise<ConstructorDepIR[]> {
+  root: string,
+): Promise<ClassRef[]> {
   if (/\bstatic\s+inject\s*=/.test(source)) return [];
   const params = constructorParamsFromSource(source, className);
-  const deps: ConstructorDepIR[] = [];
+  const deps: ClassRef[] = [];
   for (const param of params) {
     if (!isInjectableCtorType(param.typeName)) continue;
     const info = importInfoForType(source, param.typeName);
@@ -115,7 +120,7 @@ async function constructorDepsFromSource(
       if (info.spec.startsWith("./") || info.spec.startsWith("../")) {
         resolved = join(dirname(file), info.spec);
       } else {
-        resolved = Bun.resolveSync(info.spec, file);
+        resolved = resolveImport(info.spec, file, root);
       }
     } catch {
       continue;
@@ -364,12 +369,57 @@ async function readModuleSource(
   }
 }
 
-function serializeInjectSlots(slots: InjectSlot[]): string {
+/** Is this the type of a form request argument (`StoreOrderRequest`, not `Request`)? */
+function isFormTypeName(typeName: string | undefined): typeName is string {
+  return typeName !== undefined && typeName !== "Request" && typeName.endsWith("Request");
+}
+
+/**
+ * Name the class of each form slot, so the compiled app does not read the
+ * controller's source to find it. A type that is not a form request (an
+ * interface called `AuthedRequest`) gets the request itself, as in development.
+ */
+async function withFormClasses(
+  slots: InjectSlot[],
+  params: ReturnType<typeof parseActionParams>,
+  source: string,
+  controllerFile: string,
+  root: string,
+  fail: (message: string) => void,
+): Promise<SlotIR[]> {
+  // One form slot per form-typed argument, in order.
+  const types = params.map((p) => p.typeName).filter(isFormTypeName);
+  const out: SlotIR[] = [];
+  for (const slot of slots) {
+    if (slot.kind !== "form") {
+      out.push(slot);
+      continue;
+    }
+    const typeName = types.shift()!;
+    const info = importInfoForType(source, typeName);
+    try {
+      const module = info ? resolveImport(info.spec, controllerFile, root) : controllerFile;
+      const exports = (await import(module)) as Record<string, unknown>;
+      const exportName = info?.exportName ?? typeName;
+      out.push(
+        isFormRequestCtor(exports[exportName])
+          ? { kind: "form", request: { module, exportName, className: typeName } }
+          : { kind: "request" },
+      );
+    } catch (error) {
+      fail(`could not load ${typeName}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return out;
+}
+
+function serializeInjectSlots(slots: SlotIR[], nameOf: (ref: ClassRef) => string): string {
   return `[${slots
     .map((s) => {
       if (s.kind === "model" || s.kind === "param") {
         return `{ kind: ${JSON.stringify(s.kind)}, param: ${JSON.stringify(s.param)} }`;
       }
+      if (s.kind === "form") return `{ kind: "form", request: ${nameOf(s.request)} }`;
       return `{ kind: ${JSON.stringify(s.kind)} }`;
     })
     .join(", ")}]`;
@@ -443,7 +493,7 @@ export function createRouterPlugin(options: {
       );
 
       const routes: RouteIR[] = [];
-      const constructorInject: Record<string, ConstructorDepIR[]> = {};
+      const constructorInject: RouterIR["constructorInject"] = [];
       const stampedControllers = new Set<Function>();
       const primaryEntry = entries[0]!;
 
@@ -497,7 +547,7 @@ export function createRouterPlugin(options: {
         );
 
         // Inject plan from controller signature (compile-time; no request Glob).
-        let inject: InjectSlot[] = [];
+        let inject: SlotIR[] = [];
         const source = await readModuleSource(found.module, ctx.root);
         if (source) {
           const paramList = controllerMethodParams(source, method);
@@ -505,16 +555,33 @@ export function createRouterPlugin(options: {
           for (const ctor of models.keys()) {
             modelNames.add((ctor as { name: string }).name);
           }
-          inject = injectSlotsFromParams(paramList, route.paramNames, modelNames);
+          const slots = injectSlotsFromParams(paramList, route.paramNames, modelNames);
+          inject = await withFormClasses(slots, paramList, source, found.module, ctx.root, (message) =>
+            ctx.diagnostics.push({
+              code: "BUNYAD_ROUTE_015",
+              message: `Route [${route.uri}]: ${message}`,
+              file: found.module,
+            }),
+          );
+          const takes = (Controller.prototype as Record<string, unknown>)[method];
+          if (typeof takes === "function" && takes.length > Math.max(inject.length, 1)) {
+            ctx.diagnostics.push({
+              code: "BUNYAD_ROUTE_016",
+              severity: "warning",
+              message: `Route [${route.uri}]: ${Controller.name}.${method}() takes ${takes.length} arguments, but the compiler can only fill ${inject.length}. The others will be undefined.`,
+              file: found.module,
+            });
+          }
           if (!stampedControllers.has(Controller)) {
             stampedControllers.add(Controller);
             const deps = await constructorDepsFromSource(
               source,
               found.module,
               Controller.name,
+              ctx.root,
             );
             if (deps.length > 0) {
-              constructorInject[Controller.name] = deps;
+              constructorInject.push({ controller: { ...found, className: Controller.name }, deps });
             }
           }
         }
@@ -637,71 +704,36 @@ export function createRouterPlugin(options: {
       const routesFile = "routes.ts";
       const outFile = `${ctx.outDir}/${routesFile}`;
 
-      const controllerImports = new Map<
-        string,
-        { specifier: string; exportName: string; className: string }
-      >();
-      for (const route of ir.routes) {
-        if (!route.controller) continue;
-        const specifier = toImportSpecifier(
-          outFile,
-          route.controller.module,
-        );
-        controllerImports.set(route.controller.className, {
-          specifier,
-          exportName: route.controller.exportName,
-          className: route.controller.className,
-        });
-      }
+      // One local name per imported class: two folders can each have a `ShowController`.
+      const localNames = new Map<string, string>();
+      const taken = new Set(["Router", "signed", "auth", "guest", "can", "throttle", "router", "createCompiledRouter"]);
+      for (const route of ir.routes) if (route.declaration?.kind === "handler") taken.add(route.declaration.export);
+      const importLines: string[] = [];
+      const nameOf = (ref: ClassRef): string => {
+        const key = `${ref.module}#${ref.exportName}`;
+        const known = localNames.get(key);
+        if (known) return known;
+        let name = ref.className;
+        for (let n = 2; taken.has(name); n++) name = `${ref.className}_${n}`;
+        taken.add(name);
+        localNames.set(key, name);
+        importLines.push(controllerImportLine(name, ref.exportName, toImportSpecifier(outFile, ref.module)));
+        return name;
+      };
+      // Named in this order so the imports read controllers, models, forms, services.
+      for (const route of ir.routes) if (route.controller) nameOf(route.controller);
+      for (const model of ir.models) nameOf(model);
+      for (const route of ir.routes) for (const slot of route.inject) if (slot.kind === "form") nameOf(slot.request);
 
-      const modelImports = new Map<string, string>();
-      for (const model of ir.models) {
-        const rel = toImportSpecifier(outFile, model.module);
-        modelImports.set(model.className, rel);
-      }
-
-      const serviceImports = new Map<
-        string,
-        { specifier: string; exportName: string; className: string }
-      >();
-      for (const deps of Object.values(ir.constructorInject ?? {})) {
-        for (const dep of deps) {
-          if (controllerImports.has(dep.className) || modelImports.has(dep.className)) {
-            continue;
-          }
-          serviceImports.set(dep.className, {
-            specifier: toImportSpecifier(outFile, dep.module),
-            exportName: dep.exportName,
-            className: dep.className,
-          });
-        }
-      }
-
-      const importLines = [
-        ...[...controllerImports.values()].map((c) =>
-          controllerImportLine(c.className, c.exportName, c.specifier),
-        ),
-        ...[...modelImports.entries()].map(
-          ([name, path]) => `import ${name} from "${path}";`,
-        ),
-        ...[...serviceImports.values()].map((s) =>
-          controllerImportLine(s.className, s.exportName, s.specifier),
-        ),
-      ].join("\n");
-
-      const constructorStampLines = Object.entries(ir.constructorInject ?? {})
-        .filter(([, deps]) => deps.length > 0)
+      const constructorStampLines = ir.constructorInject
         .map(
-          ([className, deps]) =>
-            `Object.defineProperty(${className}, "inject", { value: [${deps.map((d) => d.className).join(", ")}] });`,
+          ({ controller, deps }) =>
+            `Object.defineProperty(${nameOf(controller)}, "inject", { value: [${deps.map(nameOf).join(", ")}] });`,
         )
         .join("\n");
 
       const modelLines = ir.models
-        .map(
-          (m) =>
-            `  router.model(${JSON.stringify(m.param)}, ${m.className});`,
-        )
+        .map((m) => `  router.model(${JSON.stringify(m.param)}, ${nameOf(m)});`)
         .join("\n");
 
       const registerLines = ir.routes
@@ -722,7 +754,7 @@ export function createRouterPlugin(options: {
           // Always stamped, even when empty: production refuses to look plans up on disk,
           // so "takes no arguments" has to be written down too.
           const injectCall = route.controller
-            ? `.inject(${serializeInjectSlots(route.inject)})`
+            ? `.inject(${serializeInjectSlots(route.inject, nameOf)})`
             : "";
           const domainCall = route.domain ? `.domain(${JSON.stringify(route.domain)})` : "";
           const pageCall = route.page ? `.page(${JSON.stringify(route.page)})` : "";
@@ -742,7 +774,7 @@ export function createRouterPlugin(options: {
             const args = d.args.map((arg) => JSON.stringify(arg)).join(", ");
             return `  router.${fn}(${uri}, ${d.export}(${args}))${chain};`;
           }
-          return `  router.${fn}(${uri}, [${route.controller!.className}, ${JSON.stringify(route.controller!.method)}])${chain};`;
+          return `  router.${fn}(${uri}, [${nameOf(route.controller!)}, ${JSON.stringify(route.controller!.method)}])${chain};`;
         })
         .join("\n");
 
@@ -760,7 +792,7 @@ export function createRouterPlugin(options: {
       const routesSource = `import { Router, signed } from "@bunyad/router";${handlerImportLines}
 import { auth, guest, can } from "@bunyad/auth";
 import { throttle } from "@bunyad/http";
-${importLines}
+${importLines.join("\n")}
 ${constructorStampLines ? `\n${constructorStampLines}\n` : ""}
 // Register middleware aliases used by string middleware in compiled routes.
 void [auth, guest, can, throttle, signed];

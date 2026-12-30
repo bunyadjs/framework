@@ -26,6 +26,24 @@ export function isCompiledBootMode(basePath?: string): boolean {
   return false;
 }
 
+/** `applyCompiledConfig` of the generated `.build/config.ts`. */
+export type ApplyCompiledConfig = (
+  set: (name: string, value: unknown) => void,
+  databasePath: (path?: string) => string,
+  application: unknown,
+) => void;
+
+let compiledConfig: ApplyCompiledConfig | undefined;
+
+/** Config modules bundled with a compiled entry, so boot does not look for `.build/` on disk. */
+export function setCompiledConfig(apply: ApplyCompiledConfig | undefined): void {
+  compiledConfig = apply;
+}
+
+export function getCompiledConfig(): ApplyCompiledConfig | undefined {
+  return compiledConfig;
+}
+
 export function compiledConfigModulePath(basePath: string): string {
   return join(basePath, ".build", "config.ts");
 }

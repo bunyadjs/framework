@@ -127,7 +127,11 @@ bunyad compile --binary
 .build/bin/bunyad http
 ```
 
-The binary embeds `public/` and the compiled views and migrations. SQLite files and `storage/` stay on disk, relative to the working directory, unless you set `BUNYAD_BASE_PATH` or `DATABASE_PATH`.
+The binary runs without your source. It embeds `public/`, the config files, the translations, and the compiled views and migrations. SQLite files and `storage/` stay on disk, relative to the working directory, unless you set `BUNYAD_BASE_PATH` or `DATABASE_PATH`.
+
+Config files are embedded as code, so `env()` still reads the environment of the server the binary runs on. Values you wrote in the files themselves are fixed when you compile.
+
+The binary has no `migrate` mode. Run `bunyad migrate` from the source against the same database before you start it.
 
 Image processing (`sharp`) is stubbed. Calling it throws. SQL Server (`mssql`) is stubbed unless you pass `--with-sqlsrv`. Inline Inertia server rendering is stubbed unless you pass `--with-inertia-ssr`. For Inertia, the other option is `INERTIA_SSR_MODE=http` and a separate SSR process.
 

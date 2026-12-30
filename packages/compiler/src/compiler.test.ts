@@ -73,7 +73,9 @@ test("compile playground emits models, views, and routes", async () => {
   expect(server).toContain("createCompiledRouter");
   expect(server).toContain("createApplication");
   expect(server).toContain("applyPreloadedDiscovery");
-  expect(server).toContain("BUNYAD_COMPILED");
+  // Set by a module of its own, before the app's modules load.
+  expect(server.startsWith('import "./env.ts";')).toBe(true);
+  expect(await Bun.file(`${outDir}/env.ts`).text()).toContain("BUNYAD_COMPILED");
 
   const discovery = await Bun.file(`${outDir}/discovery.ts`).text();
   expect(discovery).toContain("registerChannels");

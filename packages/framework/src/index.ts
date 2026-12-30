@@ -749,7 +749,7 @@ export {
 
 export { classNameOf, findClassName, stampClassName } from "@bunyad/contracts";
 export { installGlobals } from "./globals.ts";
-export { trans, addTranslations, loadTranslations, translations, setLocale, getLocale, setFallbackLocale, clearTranslations } from "./translator.ts";
+export { trans, addTranslations, loadTranslations, setPreloadedTranslations, translations, setLocale, getLocale, setFallbackLocale, clearTranslations } from "./translator.ts";
 
 // Full-stack helpers (csrf_token, bcrypt, event, …) + core globals.
 import "./globals.ts";

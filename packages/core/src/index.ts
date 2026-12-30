@@ -92,6 +92,7 @@ export {
 
 export {
   isCompiledBootMode,
+  setCompiledConfig,
   compiledConfigModulePath,
   compiledConfigJsonPath,
 } from "./compiled-boot.ts";

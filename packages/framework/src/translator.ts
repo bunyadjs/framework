@@ -53,6 +53,16 @@ export function translations(lang = getLocale(), prefix = ""): Messages {
   return Object.fromEntries(Object.entries(all).filter(([key]) => key === prefix || key.startsWith(`${prefix}.`)));
 }
 
+/** One message file: its locale, its key prefix and its content. */
+export type TranslationFile = [locale: string, namespace: string, data: unknown];
+
+let preloaded: TranslationFile[] | undefined;
+
+/** Message files bundled by `bunyad compile`; `loadTranslations` then reads nothing from disk. */
+export function setPreloadedTranslations(files: TranslationFile[] | undefined): void {
+  preloaded = files;
+}
+
 /**
  * Load `lang/<locale>.json` (keys as written) and, beside the pages, `lang.<locale>.json` in any route
  * folder: its keys get the folder's name in front (`routes/(auth)/login/lang.en.json` -> `login.title`).
@@ -61,6 +71,11 @@ export function translations(lang = getLocale(), prefix = ""): Messages {
 export function loadTranslations(basePath: string, defaults: { locale?: string; fallback?: string } = {}): void {
   if (defaults.locale) locale = defaults.locale;
   if (defaults.fallback) fallback = defaults.fallback;
+
+  if (preloaded) {
+    for (const [lang, namespace, data] of preloaded) addTranslations(lang, data, namespace);
+    return;
+  }
 
   const lang = join(basePath, "lang");
   if (existsSync(lang)) {

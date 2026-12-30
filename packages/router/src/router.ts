@@ -71,7 +71,8 @@ export function resolveControllerAction(action: RouteAction): ResolvedRouteActio
 /** Precomputed action injection slot (boot/compile — never classified per request). */
 export type InjectSlot =
   | { kind: "request" }
-  | { kind: "form" }
+  /** `request` is the FormRequest class, stamped by `bunyad compile`; without it the class is looked up in the controller's source. */
+  | { kind: "form"; request?: Function }
   | { kind: "model"; param: string }
   /** Raw route segment (`{id}` → `"1"`), by parameter name. */
   | { kind: "param"; param: string };
