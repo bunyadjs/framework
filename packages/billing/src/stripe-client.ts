@@ -72,6 +72,10 @@ export class StripeClient {
     return this.request("/v1/subscriptions", { form });
   }
 
+  retrieveSubscription(id: string): Promise<StripeSubscription> {
+    return this.request(`/v1/subscriptions/${encodeURIComponent(id)}`);
+  }
+
   updateSubscription(
     id: string,
     form: Record<string, string | number | boolean | null | undefined>,

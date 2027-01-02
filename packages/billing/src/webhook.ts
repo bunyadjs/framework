@@ -90,8 +90,13 @@ function attrsFromStripe(
 ): SubscriptionAttributes {
   const item = firstItem(data);
   const isSingle = (data.items?.data?.length ?? 0) === 1;
+  const canceled = data.status === "canceled";
   let endsAt: Date | string | null = existing?.endsAt ?? null;
-  if (data.cancel_at_period_end) {
+  if (canceled) {
+    // Already over: a period or trial end still in the future must not grant access.
+    const ts = data.ended_at ?? data.canceled_at;
+    endsAt = typeof ts === "number" ? new Date(ts * 1000) : new Date();
+  } else if (data.cancel_at_period_end) {
     const trial = data.trial_end ? new Date(data.trial_end * 1000) : null;
     const periodEnd = data.current_period_end
       ? new Date(data.current_period_end * 1000)
@@ -114,7 +119,8 @@ function attrsFromStripe(
     stripeStatus: data.status,
     stripePrice: isSingle ? item?.price?.id ?? null : null,
     quantity: isSingle ? item?.quantity ?? 1 : existing?.quantity ?? 1,
-    trialEndsAt: data.trial_end ? new Date(data.trial_end * 1000) : null,
+    trialEndsAt:
+      data.trial_end && !canceled ? new Date(data.trial_end * 1000) : null,
     endsAt,
   };
 }
@@ -192,6 +198,28 @@ export class WebhookController {
     return Billing.findBillable(stripeId);
   }
 
+  /**
+   * Current state of the subscription at Stripe. Events can arrive late or out of
+   * order, so the copy inside an event may be old. A failed lookup throws: the
+   * webhook then answers with an error and Stripe delivers the event again.
+   */
+  protected async currentSubscription(
+    payload: StripeWebhookEvent,
+  ): Promise<StripeSubscription> {
+    const { id } = payload.data.object as unknown as StripeSubscription;
+    return Billing.stripe().retrieveSubscription(id);
+  }
+
+  protected async findSubscriptionRow(
+    user: BillableOwner,
+    stripeId: string,
+  ): Promise<SubscriptionAttributes | null> {
+    const repository = Billing.subscriptions();
+    if (repository.findByStripeId) return repository.findByStripeId(stripeId);
+    const rows = await repository.allForOwner(ownerId(user));
+    return rows.find((row) => row.stripeId === stripeId) ?? null;
+  }
+
   protected newSubscriptionType(_payload: StripeWebhookEvent): string {
     return "default";
   }
@@ -199,12 +227,14 @@ export class WebhookController {
   async handleCustomerSubscriptionCreated(
     payload: StripeWebhookEvent,
   ): Promise<WebhookHandlerResult> {
-    const data = payload.data.object as unknown as StripeSubscription;
-    const user = await this.getUserByStripeId(data.customer);
+    const event = payload.data.object as unknown as StripeSubscription;
+    const user = await this.getUserByStripeId(event.customer);
     if (!user) return this.successMethod();
 
-    const existing = await Billing.subscriptions().findByStripeId?.(data.id);
-    if (!existing) {
+    const data = await this.currentSubscription(payload);
+    const existing = await this.findSubscriptionRow(user, data.id);
+    const over = data.status === "canceled" || data.status === "incomplete_expired";
+    if (!existing && !over) {
       const type = subscriptionTypeFromPayload(
         data as unknown as Record<string, unknown>,
         this.newSubscriptionType(payload),
@@ -224,19 +254,26 @@ export class WebhookController {
   async handleCustomerSubscriptionUpdated(
     payload: StripeWebhookEvent,
   ): Promise<WebhookHandlerResult> {
-    const data = payload.data.object as unknown as StripeSubscription;
-    const user = await this.getUserByStripeId(data.customer);
+    const event = payload.data.object as unknown as StripeSubscription;
+    const user = await this.getUserByStripeId(event.customer);
     if (!user) return this.successMethod();
 
+    const data = await this.currentSubscription(payload);
+    // Read after the Stripe call, so a cancellation saved meanwhile is seen.
+    const existing = await this.findSubscriptionRow(user, data.id);
+
     if (data.status === "incomplete_expired") {
-      const found = await Billing.subscriptions().findByStripeId?.(data.id);
-      if (found) {
-        await Billing.subscriptions().forget(ownerId(user), found.type);
+      if (existing) {
+        await Billing.subscriptions().forget(ownerId(user), existing.type);
       }
       return this.successMethod();
     }
 
-    const existing = await Billing.subscriptions().findByStripeId?.(data.id);
+    // Stripe never reactivates a canceled subscription; resubscribing makes a new id.
+    if (existing?.stripeStatus === "canceled") return this.successMethod();
+    // An ended subscription without a row must not replace a newer one of the same type.
+    if (!existing && data.status === "canceled") return this.successMethod();
+
     const type =
       existing?.type ??
       subscriptionTypeFromPayload(

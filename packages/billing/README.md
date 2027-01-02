@@ -48,6 +48,7 @@ console.log(await billable(owner).subscribed("default", "price_pro")); // true
 - `Billing.configure({ key, secret, webhookSecret, currency, calculateTaxes })` sets credentials. Without a `webhookSecret`, unsigned webhooks are accepted outside production only.
 - Subscriptions are stored through a `SubscriptionRepository`; the default is the in-memory `ArraySubscriptionRepository`, so supply your own with `Billing.useSubscriptionRepository()` for persistence.
 - Webhooks: pass the incoming `Request` to `handleStripeWebhook(request)`, and map Stripe customer ids to owners with `Billing.findBillableUsing()`.
+- Stripe can deliver events late or out of order, so `customer.subscription.created` and `customer.subscription.updated` read the current subscription from Stripe before saving, and a canceled subscription never becomes active again. This needs the Stripe `secret`; if the lookup fails, the handler throws so that Stripe delivers the event again.
 - Also includes `Checkout`, `Subscription` (cancel, resume, swap) and `Invoice` helpers.
 
 ## License

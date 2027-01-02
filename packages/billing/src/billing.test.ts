@@ -272,19 +272,21 @@ test("webhook customer.subscription.updated syncs repository", async () => {
 
   const periodEnd = Math.floor(Date.now() / 1000) + 86_400;
   const controller = new WebhookController();
+  const subscription = {
+    id: "sub_wh",
+    status: "active",
+    customer: "cus_wh",
+    cancel_at_period_end: true,
+    current_period_end: periodEnd,
+    items: {
+      data: [{ id: "si_1", price: { id: "price_new" }, quantity: 2 }],
+    },
+  };
+  mockStripe({ "GET /v1/subscriptions/sub_wh": () => subscription });
   const result = await controller.handleWebhook({
     type: "customer.subscription.updated",
     data: {
-      object: {
-        id: "sub_wh",
-        status: "active",
-        customer: "cus_wh",
-        cancel_at_period_end: true,
-        current_period_end: periodEnd,
-        items: {
-          data: [{ id: "si_1", price: { id: "price_new" }, quantity: 2 }],
-        },
-      },
+      object: subscription,
     },
   });
   expect(result.status).toBe(200);
@@ -299,19 +301,21 @@ test("webhook customer.subscription.created persists new row", async () => {
   const owner = makeOwner({ id: 7, stripe_id: "cus_new" });
   Billing.findBillableUsing(async (id) => (id === "cus_new" ? owner : null));
   const controller = new WebhookController();
+  const subscription = {
+    id: "sub_created",
+    status: "trialing",
+    customer: "cus_new",
+    trial_end: Math.floor(Date.now() / 1000) + 86400,
+    metadata: { type: "default" },
+    items: {
+      data: [{ id: "si_1", price: { id: "price_pro" }, quantity: 1 }],
+    },
+  };
+  mockStripe({ "GET /v1/subscriptions/sub_created": () => subscription });
   await controller.handleWebhook({
     type: "customer.subscription.created",
     data: {
-      object: {
-        id: "sub_created",
-        status: "trialing",
-        customer: "cus_new",
-        trial_end: Math.floor(Date.now() / 1000) + 86400,
-        metadata: { type: "default" },
-        items: {
-          data: [{ id: "si_1", price: { id: "price_pro" }, quantity: 1 }],
-        },
-      },
+      object: subscription,
     },
   });
   const row = await Billing.subscriptions().findByStripeId!("sub_created");
@@ -504,4 +508,94 @@ test("webhook non-production allows unsigned when secret unset (local DX only)",
     if (prevWh === undefined) delete process.env.STRIPE_WEBHOOK_SECRET;
     else process.env.STRIPE_WEBHOOK_SECRET = prevWh;
   }
+});
+
+function subscriptionObject(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "sub_1",
+    status: "active",
+    customer: "cus_1",
+    cancel_at_period_end: false,
+    items: { data: [{ id: "si_1", price: { id: "price_pro" }, quantity: 1 }] },
+    ...overrides,
+  };
+}
+
+/** One subscribed owner; `current` is what Stripe answers for sub_1. */
+async function lateEventSetup(current: Record<string, unknown>) {
+  const { WebhookController } = await import("./webhook.ts");
+  const owner = makeOwner({ stripe_id: "cus_1" });
+  Billing.findBillableUsing(async () => owner);
+  mockStripe({ "GET /v1/subscriptions/sub_1": () => current });
+  await Billing.subscriptions().save(owner.id, {
+    type: "default",
+    stripeId: "sub_1",
+    stripeStatus: "active",
+    stripePrice: "price_pro",
+    quantity: 1,
+    trialEndsAt: null,
+    endsAt: null,
+  });
+  const controller = new WebhookController();
+  const send = (type: string, object: Record<string, unknown>) =>
+    controller.handleWebhook({ type: `customer.${type}`, data: { object } });
+  return { owner, send };
+}
+
+const past = Math.floor(Date.now() / 1000) - 60;
+const future = Math.floor(Date.now() / 1000) + 86_400;
+const canceledObject = subscriptionObject({ status: "canceled", canceled_at: past, ended_at: past });
+
+test("late subscription.updated does not reactivate a deleted subscription", async () => {
+  // Stripe answers "active" here to prove the saved cancellation alone is enough.
+  const { owner, send } = await lateEventSetup(subscriptionObject());
+  await send("subscription.deleted", canceledObject);
+  await send("subscription.updated", subscriptionObject());
+  expect((await Billing.subscriptions().findByStripeId!("sub_1"))?.stripeStatus).toBe("canceled");
+  expect(await billable(owner).subscribed()).toBe(false);
+});
+
+test("late subscription.updated does not reactivate after customer.deleted", async () => {
+  const { owner, send } = await lateEventSetup(subscriptionObject());
+  await send("deleted", { id: "cus_1" });
+  await send("subscription.updated", subscriptionObject());
+  expect(await billable(owner).subscribed()).toBe(false);
+});
+
+test("subscription.updated saves Stripe's current state, not the event's copy", async () => {
+  const { send } = await lateEventSetup(subscriptionObject({ status: "past_due" }));
+  await send("subscription.updated", subscriptionObject({ status: "active" }));
+  expect((await Billing.subscriptions().findByStripeId!("sub_1"))?.stripeStatus).toBe("past_due");
+});
+
+test("canceled subscription grants no access through a future trial or period end", async () => {
+  const { owner, send } = await lateEventSetup({
+    ...canceledObject,
+    cancel_at_period_end: true,
+    current_period_end: future,
+    trial_end: future,
+  });
+  await send("subscription.updated", subscriptionObject());
+  expect(await billable(owner).subscribed()).toBe(false);
+});
+
+test("late events of an ended subscription leave its replacement alone", async () => {
+  const { owner, send } = await lateEventSetup(canceledObject);
+  const [row] = await Billing.subscriptions().allForOwner(owner.id);
+  await Billing.subscriptions().forget(owner.id, "default");
+  await Billing.subscriptions().save(owner.id, { ...row!, stripeId: "sub_2" });
+  await send("subscription.created", subscriptionObject());
+  await send("subscription.updated", subscriptionObject());
+  const rows = await Billing.subscriptions().allForOwner(owner.id);
+  expect(rows.map((r) => r.stripeId)).toEqual(["sub_2"]);
+  expect(await billable(owner).subscribed()).toBe(true);
+});
+
+test("failed Stripe lookup throws and keeps the saved row", async () => {
+  const { send } = await lateEventSetup(subscriptionObject());
+  Billing.setFetch(async () => Response.json({ error: { message: "down" } }, { status: 500 }));
+  await expect(
+    send("subscription.updated", subscriptionObject({ status: "past_due" })),
+  ).rejects.toThrow("down");
+  expect((await Billing.subscriptions().findByStripeId!("sub_1"))?.stripeStatus).toBe("active");
 });
